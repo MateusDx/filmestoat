@@ -56,6 +56,7 @@ CREATE TABLE UserData (
 INSERT INTO Users (Id, Name, Password) VALUES ('user_admin_123', 'admin', 'admin');
 
 
+
 -- Stoat: armazenamento dos segmentos de filmes e episódios
 CREATE TABLE IF NOT EXISTS StoatParts (
     ItemId TEXT NOT NULL,
@@ -69,3 +70,4 @@ CREATE TABLE IF NOT EXISTS StoatParts (
 
 CREATE INDEX IF NOT EXISTS idx_stoatparts_item
 ON StoatParts(ItemId);
+
