@@ -34,7 +34,8 @@ binding = "DRIVEFLIN_CONFIG"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "jellyfin_db_prod"
+database_name = "filmestoat-db"
+database_id = "918ec224-f7a9-4372-a4c1-e97804eef0c1"
 
 # Auto-scan Google Drive libraries every hour
 [triggers]
