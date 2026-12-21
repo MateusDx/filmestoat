@@ -54,3 +54,18 @@ CREATE TABLE UserData (
 
 -- Insert Default User: admin / admin
 INSERT INTO Users (Id, Name, Password) VALUES ('user_admin_123', 'admin', 'admin');
+
+
+-- Stoat: armazenamento dos segmentos de filmes e episódios
+CREATE TABLE IF NOT EXISTS StoatParts (
+    ItemId TEXT NOT NULL,
+    PartNo INTEGER NOT NULL,
+    AttachmentId TEXT NOT NULL,
+    Filename TEXT,
+    Duration REAL NOT NULL DEFAULT 20.02,
+    Size INTEGER,
+    PRIMARY KEY (ItemId, PartNo)
+);
+
+CREATE INDEX IF NOT EXISTS idx_stoatparts_item
+ON StoatParts(ItemId);
