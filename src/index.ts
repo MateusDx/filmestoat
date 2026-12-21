@@ -3,6 +3,7 @@ import { cors } from "hono/cors";
 import { Cipher } from "@fyears/rclone-crypt";
 import { GoogleDrive } from "./gdrive";
 import { runSync } from "./sync";
+import { buildStoatPlaylist } from "./stoat";
 import { cleanMediaTitle, cleanEpisodeTitle, searchTmdb, getTmdbDetails, getTvSeasonEpisodes, searchTmdbRemote, getTmdbImages } from "./tmdb";
 import { createDatabaseBackup, listDatabaseBackups, restoreDatabaseBackup } from "./backup";
 import { withPersistedVars } from "./config";
