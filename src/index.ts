@@ -2836,7 +2836,8 @@ const parseMediaInfo = (row: any) => {
       ];
     }
 
-    // Legendas só serão anunciadas quando houver entrega real da faixa.  }
+    // Legendas só serão anunciadas quando houver entrega real da faixa.
+  }
 
   return { RunTimeTicks, Width, Height, MediaStreams, Bitrate, tmdb };
 };
