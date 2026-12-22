@@ -1598,12 +1598,20 @@ const handlePlayingStopped = async (c: any) => {
     let played = 0;
     if (rawItemId) {
       const item: any = await resolveItem(c.env.DB, rawItemId);
-      if (item && item.MediaInfo) {
-        try {
-          const info = JSON.parse(item.MediaInfo);
-          const dur = info.format?.duration ? parseFloat(info.format.duration) * 10000000 : 0;
-          if (dur > 0 && positionTicks / dur > 0.9) played = 1;
-        } catch (e) {}
+      if (item) {
+        // Stoat imports may not include FFprobe MediaInfo. In that case use
+        // the exact duration aggregated from StoatParts instead of a zero duration.
+        let durationTicks = Number(item.StoatDuration || 0) * 10000000;
+        if (item.MediaInfo) {
+          try {
+            const info = JSON.parse(item.MediaInfo);
+            const mediaInfoDuration = info.format?.duration
+              ? parseFloat(info.format.duration) * 10000000
+              : 0;
+            if (mediaInfoDuration > 0) durationTicks = mediaInfoDuration;
+          } catch (e) {}
+        }
+        if (durationTicks > 0 && Number(positionTicks) / durationTicks > 0.9) played = 1;
       }
       const dbId = item ? item.Id : rawItemId;
       await c.env.DB.prepare(
