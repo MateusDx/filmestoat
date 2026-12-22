@@ -138,12 +138,35 @@ def register_with_filmestoat(title, kind, media_id, duration, parts, playlist):
             "size": int(row["size"] or 0),
         })
 
+    # Probe o primeiro TS já codificado (não o arquivo de origem): é ele que
+    # será entregue pelo HLS. O Filmestoat usa esses dados para anunciar as
+    # trilhas reais ao Jellyfin; sem isso, cai em metadados genéricos.
+    media_info = None
+    probe = shutil.which("ffprobe")
+    if probe and parts:
+        probe_path = parts[0]
+        probe_run = subprocess.run(
+            [probe, "-v", "error", "-show_format", "-show_streams", "-of", "json", str(probe_path)],
+            capture_output=True, text=True,
+        )
+        if probe_run.returncode == 0:
+            try:
+                media_info = json.loads(probe_run.stdout)
+                if not any(stream.get("codec_type") == "video" for stream in media_info.get("streams", [])):
+                    media_info = None
+                elif duration > 0:
+                    media_info.setdefault("format", {})["duration"] = str(duration)
+            except (TypeError, ValueError):
+                media_info = None
+
     payload = {
         "itemId": item_id,
         "durationSeconds": duration if duration > 0 else sum(duration_values),
         "sizeBytes": sum(segment["size"] for segment in segments),
         "segments": segments,
     }
+    if media_info:
+        payload["mediaInfo"] = media_info
     if create_missing:
         payload.update({
             "createIfMissing": True,
