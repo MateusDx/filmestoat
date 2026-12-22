@@ -134,6 +134,7 @@ def main() -> int:
             continue
 
         item_id = mapping.get(media_id)
+        create_missing = bool(item_id and item_id.startswith("stoat_movie_"))
         if not item_id:
             try:
                 match = find_item(args.worker_url, args.secret, title, expected_type)
@@ -141,11 +142,16 @@ def main() -> int:
                 print(f"[AMBÍGUO] {media_id} ({title}): {exc}")
                 skipped += 1
                 continue
-            if not match:
-                print(f"[SEM CORRESPONDÊNCIA] {media_id} ({title}): cadastre/sincronize o item Filmestoat ou adicione-o ao JSON de mapeamento.")
+            if match:
+                item_id = str(match["Id"])
+            elif expected_type == "Movie":
+                # Filmes podem ser criados numa biblioteca virtual Filme, sem Drive.
+                item_id = f"stoat_movie_{media_id}"
+                create_missing = True
+            else:
+                print(f"[SEM CORRESPONDÊNCIA] {media_id} ({title}): para séries, associe um Episode existente no JSON de mapeamento.")
                 skipped += 1
                 continue
-            item_id = str(match["Id"])
 
         if item_id in used_item_ids:
             print(f"[DUPLICADO] {media_id} ({title}): o Items.Id {item_id} já foi associado a outro registro desta bridge. Informe o mapeamento correto.")
@@ -178,6 +184,13 @@ def main() -> int:
             "durationSeconds": total_duration if total_duration > 0 else sum(durations),
             "segments": segments,
         }
+        if create_missing:
+            payload.update({
+                "createIfMissing": True,
+                "mediaId": media_id,
+                "title": title,
+                "kind": "Filme",
+            })
         print(f"[{'ENVIANDO' if args.apply else 'SIMULAÇÃO'}] {media_id} | {title} | {expected_type} | Item={item_id} | {len(segments)} segmentos")
         if args.apply:
             response = requests.post(
