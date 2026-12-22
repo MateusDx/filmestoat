@@ -25,3 +25,9 @@ jobs:
         run: npm run typecheck
       - name: Lint
         run: npm run lint
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate bridge Python syntax
+        run: python -m py_compile bridge/app.py bridge/import_existing_parts.py
