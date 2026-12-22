@@ -4364,6 +4364,9 @@ const handleShowsEpisodes = async (c: any) => {
   let item: any = await resolveItem(c.env.DB, itemId);
   let seriesId = item ? item.Id : itemId;
   let series: any = item;
+  // Quando o cliente abre uma temporada diretamente, preserve essa temporada.
+  // Sem isso, o endpoint retornava episódios de todas as temporadas da série.
+  const requestedSeasonId = item?.Type === "Season" ? item.Id : rawSeasonId;
   if (item && item.Type === "Season") {
     seriesId = item.ParentId;
     series = await resolveItem(c.env.DB, seriesId);
@@ -4373,7 +4376,7 @@ const handleShowsEpisodes = async (c: any) => {
 
   let results: any[] = [];
   let seasonMap = new Map<string, any>();
-  let realSeasonId = rawSeasonId;
+  let realSeasonId = requestedSeasonId;
   if (rawSeasonId && rawSeasonId !== "undefined") {
     const sRow = await resolveItem(c.env.DB, rawSeasonId);
     if (sRow) {
