@@ -32,6 +32,7 @@ Corpo:
   "itemId": "movie_GOOGLE_DRIVE_FILE_ID",
   "durationSeconds": 5421.25,
   "sizeBytes": 734003200,
+  "mediaInfo": { "format": { "duration": "5421.25" }, "streams": [] },
   "segments": [
     { "attachmentId": "STOAT_ATTACHMENT_ID_1", "duration": 20.0 },
     { "attachmentId": "STOAT_ATTACHMENT_ID_2", "duration": 20.0 },
@@ -45,6 +46,7 @@ Corpo:
 - `duration`: duração em segundos do segmento correspondente, na mesma ordem da playlist.
 - `durationSeconds`: duração total do vídeo. Se omitida, a soma das durações dos segmentos será usada.
 - `sizeBytes`: tamanho original do vídeo; opcional.
+- `mediaInfo`: JSON do `ffprobe` (format e streams); opcional, recomendado para informar codecs, faixas de áudio/legenda, resolução e duração ao player.
 
 A bridge só deve chamar esse endpoint depois que **todos** os segmentos tiverem sido enviados com sucesso. Em caso de erro ou upload parcial, não publique um manifesto incompleto.
 
