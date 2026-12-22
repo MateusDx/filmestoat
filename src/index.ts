@@ -18,6 +18,7 @@ import {
   ensureAuthSchema,
   hashPassword,
   verifyPassword,
+  safeEqual,
   parsePolicy,
   randomHex,
   tooManyFailures,
@@ -5036,7 +5037,7 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
   const configuredSecret = String(c.env.STOAT_INGEST_SECRET || "").trim();
   const authorization = c.req.header("Authorization") || "";
   const suppliedSecret = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
-  return !!configuredSecret && !!suppliedSecret && suppliedSecret === configuredSecret;
+  return !!configuredSecret && !!suppliedSecret && safeEqual(suppliedSecret, configuredSecret);
 };
 
  // Ingestão segura do manifesto HLS publicado pela bridge local no Stoat.
