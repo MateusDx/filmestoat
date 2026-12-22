@@ -67,7 +67,7 @@ Resposta de sucesso:
 O repositório inclui `bridge/import_existing_parts.py`. Copie esse arquivo para a pasta da bridge que contém `bridge.db` e execute primeiro em modo de simulação:
 
 ```powershell
-python import_existing_parts.py --db .\\bridge.db --playlist-dir .\\data\\library --worker-url https://SEU-WORKER --secret SEU_SECRET
+python import_existing_parts.py --db .\\data\\bridge.db --playlist-dir .\\data\\library --worker-url https://SEU-WORKER --secret SEU_SECRET
 ```
 
 Se o catálogo tiver um único filme/episódio com o mesmo título e tipo, o script associa automaticamente. Se houver duplicidade ou o título não corresponder exatamente, crie um JSON de mapeamento manual:
