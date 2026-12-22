@@ -5180,9 +5180,12 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
    const query = String(c.req.query("q") || "").trim();
    const limitRaw = Number(c.req.query("limit") || 100);
    const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(500, Math.floor(limitRaw))) : 100;
+   // A bridge só pode associar mídia a itens de bibliotecas Stoat.
+   // Evita anexar segmentos Stoat a um item que ainda pertence ao Google Drive.
+   const stoatLibraryFilter = "(l.FolderId LIKE 'stoat://%' OR substr(l.FolderId, 1, 6) = 'stoat_')";
    const result = query
-     ? await c.env.DB.prepare("SELECT Id, Uuid, Name, Type, LibraryId, ParentId FROM Items WHERE Type IN ('Movie', 'Episode') AND LOWER(Name) LIKE LOWER(?) ORDER BY Name LIMIT ?").bind(`%${query}%`, limit).all()
-     : await c.env.DB.prepare("SELECT Id, Uuid, Name, Type, LibraryId, ParentId FROM Items WHERE Type IN ('Movie', 'Episode') ORDER BY Name LIMIT ?").bind(limit).all();
+     ? await c.env.DB.prepare(`SELECT i.Id, i.Uuid, i.Name, i.Type, i.LibraryId, i.ParentId FROM Items i INNER JOIN Libraries l ON l.Id = i.LibraryId WHERE i.Type IN ('Movie', 'Episode') AND ${stoatLibraryFilter} AND LOWER(i.Name) LIKE LOWER(?) ORDER BY i.Name LIMIT ?`).bind(`%${query}%`, limit).all()
+     : await c.env.DB.prepare(`SELECT i.Id, i.Uuid, i.Name, i.Type, i.LibraryId, i.ParentId FROM Items i INNER JOIN Libraries l ON l.Id = i.LibraryId WHERE i.Type IN ('Movie', 'Episode') AND ${stoatLibraryFilter} ORDER BY i.Name LIMIT ?`).bind(limit).all();
    return c.json({ Items: result.results || [], TotalRecordCount: (result.results || []).length });
  });
 
