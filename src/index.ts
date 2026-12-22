@@ -2453,7 +2453,7 @@ async function fetchUserDataMap(db: any, userId: string, itemIds: string[]): Pro
     const placeholders = chunk.map(() => "?").join(",");
     try {
       const { results } = await db.prepare(
-        `SELECT ItemId, PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate FROM UserData WHERE UserId = ? AND ItemId IN (${placeholders})`
+        `SELECT ItemId, PlaybackPositionTicks, PlayCount, Played, IsFavorite, LastPlayedDate FROM UserData WHERE UserId = ? AND ItemId IN (${placeholders})`
       ).bind(userId, ...chunk).all();
       for (const r of (results || [])) {
         map.set(r.ItemId, r);
@@ -3361,7 +3361,7 @@ const getItemById = async (c: any, itemId: string) => {
   let userItemData: any = null;
   try {
     userItemData = await c.env.DB.prepare(
-      "SELECT PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate FROM UserData WHERE UserId = ? AND (ItemId = ? OR ItemId = ?)"
+      "SELECT PlaybackPositionTicks, PlayCount, Played, IsFavorite, LastPlayedDate FROM UserData WHERE UserId = ? AND (ItemId = ? OR ItemId = ?)"
     ).bind(userId, row.Id, itemUuid).first();
   } catch (e) {}
 
