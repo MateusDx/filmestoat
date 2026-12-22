@@ -2479,6 +2479,25 @@ async function fetchUserDataMap(db: any, userId: string, itemIds: string[]): Pro
   return map;
 }
 
+async function fetchStoatPartCounts(db: any, rows: any[]): Promise<void> {
+  if (!rows || rows.length === 0) return;
+  const ids = [...new Set(rows.map((r: any) => String(r.Id || "")).filter(Boolean))];
+  for (let i = 0; i < ids.length; i += 50) {
+    const chunk = ids.slice(i, i + 50);
+    const placeholders = chunk.map(() => "?").join(",");
+    const { results } = await db.prepare(
+      `SELECT ItemId, COUNT(*) AS PartCount, COALESCE(SUM(Duration), 0) AS TotalDuration
+       FROM StoatParts WHERE ItemId IN (${placeholders}) GROUP BY ItemId`
+    ).bind(...chunk).all();
+    const byId = new Map((results || []).map((r: any) => [r.ItemId, r]));
+    for (const row of rows) {
+      const found: any = byId.get(String(row.Id || ""));
+      row.StoatPartCount = found?.PartCount || 0;
+      row.StoatDuration = found?.TotalDuration || 0;
+    }
+  }
+}
+
 function buildUserData(itemId: string, dataRow: any, runTimeTicks?: number) {
   const ticks = dataRow?.PlaybackPositionTicks || 0;
   const played = !!dataRow?.Played;
@@ -2984,6 +3003,9 @@ const handleLatestItems = async (c: any) => {
   params.push(limit);
 
   const { results } = await c.env.DB.prepare(sql).bind(...params).all();
+  await fetchStoatPartCounts(c.env.DB, results);
+  await fetchStoatPartCounts(c.env.DB, results);
+  await fetchStoatPartCounts(c.env.DB, results);
   const itemIds = results.map((r: any) => r.Id);
   const userDataMap = await fetchUserDataMap(c.env.DB, userId, itemIds);
 
@@ -4943,6 +4965,7 @@ const handlePlaybackInfo = async (c: any) => {
       allRows = siblings.results;
     }
   }
+  await fetchStoatPartCounts(c.env.DB, allRows);
 
   const mediaSources = allRows.map((r: any) => {
     const p = parseMediaInfo(r);
