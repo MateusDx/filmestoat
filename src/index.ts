@@ -296,18 +296,22 @@ async function ensureSchema(db: D1Database, env?: any) {
       }
     }
 
-    // Admin inicial: só é criado se ainda não existir, com senha padrão "admin"
-    // gravada com hash PBKDF2. Troque-a no primeiro acesso (Painel > Usuários).
+    // Admin inicial: nunca usar senha pública/padrão. A senha é definida por secret.
+    // Configure INITIAL_ADMIN_PASSWORD (mínimo 16 caracteres) antes do primeiro acesso.
     const user: any = await db.prepare("SELECT Id, Password FROM Users WHERE Name = 'admin' OR Id = ? LIMIT 1").bind(DEFAULT_ADMIN_ID).first();
-    if (!user) {
-      const hashed = await hashPassword("admin", parseInt(env?.PASSWORD_HASH_ITERATIONS || "", 10) || undefined);
+    const initialAdminPassword = String(env?.INITIAL_ADMIN_PASSWORD || "");
+    if (!user && initialAdminPassword.length >= 16) {
+      const hashed = await hashPassword(initialAdminPassword, parseInt(env?.PASSWORD_HASH_ITERATIONS || "", 10) || undefined);
       await db.prepare("INSERT INTO Users (Id, Name, Password) VALUES (?, ?, ?)")
         .bind(DEFAULT_ADMIN_ID, "admin", hashed)
         .run();
-      console.warn("[setup] Admin criado com a senha padrão 'admin'. Troque-a imediatamente.");
-    } else if (!user.Password) {
-      const hashed = await hashPassword("admin", parseInt(env?.PASSWORD_HASH_ITERATIONS || "", 10) || undefined);
+      console.warn("[setup] Administrador inicial criado usando INITIAL_ADMIN_PASSWORD.");
+    } else if (!user) {
+      console.warn("[setup] Admin não criado: configure o secret INITIAL_ADMIN_PASSWORD (mínimo 16 caracteres) e reinicie/publice o Worker.");
+    } else if (!user.Password && initialAdminPassword.length >= 16) {
+      const hashed = await hashPassword(initialAdminPassword, parseInt(env?.PASSWORD_HASH_ITERATIONS || "", 10) || undefined);
       await db.prepare("UPDATE Users SET Password = ? WHERE Id = ?").bind(hashed, user.Id).run();
+      console.warn("[setup] Senha inicial definida para a conta admin sem senha.");
     }
     schemaReady = true;
   } catch (e) {
