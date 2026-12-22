@@ -45,7 +45,7 @@ def read_durations(media_id: str, playlist_dir: Path, part_count: int, total_dur
             float(m.group(1))
             for m in re.finditer(r"^#EXTINF:([0-9]+(?:\.[0-9]+)?)", text, flags=re.MULTILINE)
         ]
-        if len(values) == part_count and all(v > 0 for v in values):
+        if len(values) == part_count and all(0 < v <= 3600 for v in values):
             return values
 
     # The bridge's normal FFmpeg HLS target is ~20.02 seconds. Use the known
@@ -53,7 +53,7 @@ def read_durations(media_id: str, playlist_dir: Path, part_count: int, total_dur
     if part_count > 0 and total_duration > 0:
         values = [20.02] * (part_count - 1)
         last = total_duration - sum(values)
-        if last > 0:
+        if 0 < last <= 3600:
             return values + [last]
     raise ValueError(
         f"{media_id}: não achei {part_count} durações EXTINF na playlist "
@@ -214,8 +214,8 @@ def main() -> int:
         segments = []
         for part, duration in zip(parts, durations):
             attachment_id = str(part["attachment_id"] or "").strip()
-            if not attachment_id:
-                raise ValueError(f"{media_id}: part_no={part['part_no']} sem attachment_id.")
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", attachment_id):
+                raise ValueError(f"{media_id}: part_no={part['part_no']} tem attachment_id ausente ou inválido.")
             segments.append({
                 "attachmentId": attachment_id,
                 "duration": duration,
