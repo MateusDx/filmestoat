@@ -242,7 +242,7 @@ export async function restoreDatabaseBackup(env: any, fileId: string): Promise<a
     "Id", "ParentId", "LibraryId", "Type", "Name", "Overview",
     "IndexNumber", "ParentIndexNumber", "FolderId", "FileId",
     "EncryptedName", "Size", "PrimaryImageFileId", "BackdropImageFileId",
-    "TmdbId", "MediaInfo", "DateCreated", "Uuid"
+    "TmdbId", "MediaInfo", "StoatSegments", "StoatDuration", "PlaybackSource", "DateCreated", "Uuid"
   ];
   if (Array.isArray(t.Items)) {
     for (const it of t.Items) {
