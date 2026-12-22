@@ -2723,7 +2723,8 @@ const parseMediaInfo = (row: any) => {
             }
             return null;
           })
-          .filter(Boolean);
+          // Não anuncie legendas: o Worker ainda não entrega/extrai essas faixas.
+          .filter((stream: any) => Boolean(stream) && stream.Type !== "Subtitle");
       }
     } catch (e) {
       console.error("Failed to parse MediaInfo for", row.Id);
@@ -2835,40 +2836,7 @@ const parseMediaInfo = (row: any) => {
       ];
     }
 
-    // If legendado and has no subtitle stream, add subtitle stream
-    const hasSub = MediaStreams.some((s: any) => s.Type === "Subtitle");
-    if (isLegendado && !hasSub) {
-      MediaStreams.push({
-        Type: "Subtitle",
-        Index: MediaStreams.length,
-        Codec: "subrip",
-        CodecTag: "srt",
-        Language: "por",
-        DisplayTitle: "Português (Embutida no Vídeo)",
-        Title: "Português",
-        LocalizedDefault: "Padrão",
-        LocalizedExternal: "Externo",
-        LocalizedForced: "Forçada",
-        LocalizedHearingImpaired: "Deficiente auditivo",
-        LocalizedLanguage: "Português",
-        LocalizedOriginal: "Original",
-        IsInterlaced: false,
-        IsAVC: false,
-        IsDefault: true,
-        IsForced: false,
-        IsHearingImpaired: false,
-        IsOriginal: false,
-        IsExternal: false,
-        IsTextSubtitleStream: true,
-        SupportsExternalStream: true,
-        AudioSpatialFormat: "None",
-        VideoRange: "Unknown",
-        VideoRangeType: "Unknown",
-        DeliveryMethod: "Embed",
-        Level: 0,
-      });
-    }
-  }
+    // Legendas só serão anunciadas quando houver entrega real da faixa.  }
 
   return { RunTimeTicks, Width, Height, MediaStreams, Bitrate, tmdb };
 };
@@ -5026,9 +4994,11 @@ app.get("/users/:userId/items/:itemId/playbackinfo", handlePlaybackInfo);
 app.post("/users/:userId/items/:itemId/playbackinfo", handlePlaybackInfo);
 
 // Subtitles routes
-const handleSubtitles = (c: any) => {
-  return new Response("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n...\n", {
-    headers: { "Content-Type": "text/vtt; charset=utf-8", "Access-Control-Allow-Origin": "*" },
+const handleSubtitles = (_c: any) => {
+  // Não retornar WEBVTT fictício: isso fazia o player exibir uma legenda vazia.
+  return new Response(null, {
+    status: 404,
+    headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" },
   });
 };
 app.all("/Videos/:itemId/:mediaSourceId/Subtitles/:index/*", handleSubtitles);
