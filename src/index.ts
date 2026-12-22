@@ -1592,7 +1592,7 @@ const handlePlayingStopped = async (c: any) => {
       }
       const dbId = item ? item.Id : rawItemId;
       await c.env.DB.prepare(
-        "INSERT INTO UserData (UserId, ItemId, PlaybackPositionTicks, Played, PlayCount, LastPlayedDate) VALUES (?, ?, ?, ?, ?, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = excluded.PlaybackPositionTicks, PlayCount = CASE WHEN excluded.Played = 1 AND UserData.Played = 0 THEN UserData.PlayCount + 1 ELSE UserData.PlayCount END, Played = excluded.Played, LastPlayedDate = excluded.LastPlayedDate"
+        "INSERT INTO UserData (UserId, ItemId, PlaybackPositionTicks, Played, PlayCount, LastPlayedDate) VALUES (?, ?, ?, ?, ?, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = excluded.PlaybackPositionTicks, PlayCount = UserData.PlayCount + CASE WHEN excluded.Played = 1 THEN 1 ELSE 0 END, Played = excluded.Played, LastPlayedDate = excluded.LastPlayedDate"
       ).bind(userId, dbId, played ? 0 : positionTicks, played, played ? 1 : 0).run();
     }
   } catch (e) {}
