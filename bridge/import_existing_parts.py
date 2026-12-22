@@ -133,6 +133,16 @@ def main() -> int:
             skipped += 1
             continue
 
+        part_numbers = [int(part["part_no"]) for part in parts]
+        expected_numbers = list(range(1, len(parts) + 1))
+        if part_numbers != expected_numbers:
+            print(
+                f"[ERRO] {media_id} ({title}): sequência de partes incompleta ou fora de ordem "
+                f"(esperado 1..{len(parts)}, recebido {part_numbers[:12]}...)."
+            )
+            skipped += 1
+            continue
+
         map_value = mapping.get(media_id)
         series_metadata: dict[str, Any] = {}
         if isinstance(map_value, dict):
