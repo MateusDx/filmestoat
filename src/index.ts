@@ -5100,7 +5100,8 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
    }
 
    const duration = Number(body.durationSeconds ?? body.DurationSeconds ?? totalDuration);
-   const sizeBytes = Math.max(0, Number(body.sizeBytes ?? body.SizeBytes ?? 0) || 0);
+   const rawSizeBytes = Number(body.sizeBytes ?? body.SizeBytes ?? 0);
+   const sizeBytes = Number.isFinite(rawSizeBytes) ? Math.max(0, rawSizeBytes) : 0;
    const mediaInfo = body.mediaInfo ?? body.MediaInfo ?? null;
    if (!Number.isFinite(duration) || duration <= 0 || duration > 24 * 60 * 60) {
      return c.json({ error: "Duração total inválida." }, 400);
@@ -5122,7 +5123,7 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
      const batch = segments.slice(i, i + 100).map((part, offset) =>
        c.env.DB.prepare(
          "INSERT OR REPLACE INTO StoatParts (ItemId, PartNo, AttachmentId, Filename, Duration, Size) VALUES (?, ?, ?, ?, ?, ?)"
-       ).bind(item.Id, i + offset, part.attachmentId, String(rawSegments[i + offset]?.filename || rawSegments[i + offset]?.Filename || ""), part.duration, Math.max(0, Number(rawSegments[i + offset]?.size || rawSegments[i + offset]?.Size || 0) || 0))
+       ).bind(item.Id, i + offset, part.attachmentId, String(rawSegments[i + offset]?.filename || rawSegments[i + offset]?.Filename || ""), part.duration, (Number.isFinite(Number(rawSegments[i + offset]?.size ?? rawSegments[i + offset]?.Size ?? 0)) ? Math.max(0, Number(rawSegments[i + offset]?.size ?? rawSegments[i + offset]?.Size ?? 0)) : 0))
      );
      await c.env.DB.batch(batch);
    }
