@@ -236,10 +236,11 @@ async function ensureSchema(db: D1Database, env?: any) {
         Key TEXT PRIMARY KEY,
         Value TEXT
       )`),
-      db.prepare(`CREATE TABLE IF NOT EXISTS UserItemData (
+      db.prepare(`CREATE TABLE IF NOT EXISTS UserData (
         UserId TEXT NOT NULL,
         ItemId TEXT NOT NULL,
         PlaybackPositionTicks INTEGER DEFAULT 0,
+        PlayCount INTEGER DEFAULT 0,
         Played BOOLEAN DEFAULT 0,
         IsFavorite BOOLEAN DEFAULT 0,
         LastPlayedDate DATETIME,
@@ -255,6 +256,7 @@ async function ensureSchema(db: D1Database, env?: any) {
       "CREATE INDEX IF NOT EXISTS idx_libraries_uuid ON Libraries(Uuid)",
       "ALTER TABLE Users ADD COLUMN Policy TEXT",
       "ALTER TABLE Users ADD COLUMN Configuration TEXT",
+      "ALTER TABLE UserData ADD COLUMN PlayCount INTEGER DEFAULT 0",
       // v1 criava Backups com outras colunas; o módulo de backup usa Name/DateCreated.
       "ALTER TABLE Backups ADD COLUMN Name TEXT",
       "ALTER TABLE Backups ADD COLUMN DateCreated TEXT",
@@ -1533,7 +1535,7 @@ const handleDeleteUser = async (c: any) => {
   await deleteUserSessions(c.env.DB, user.Id);
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM Users WHERE Id = ?").bind(user.Id),
-    c.env.DB.prepare("DELETE FROM UserItemData WHERE UserId = ?").bind(toValidUuid(user.Id)),
+    c.env.DB.prepare("DELETE FROM UserData WHERE UserId = ?").bind(toValidUuid(user.Id)),
   ]);
   return c.body(null, 204);
 };
@@ -1564,7 +1566,7 @@ const handlePlayingProgress = async (c: any) => {
       const item = await resolveItem(c.env.DB, rawItemId);
       const dbId = item ? item.Id : rawItemId;
       await c.env.DB.prepare(
-        "INSERT INTO UserItemData (UserId, ItemId, PlaybackPositionTicks, Played, LastPlayedDate) VALUES (?, ?, ?, 0, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = excluded.PlaybackPositionTicks, LastPlayedDate = excluded.LastPlayedDate"
+        "INSERT INTO UserData (UserId, ItemId, PlaybackPositionTicks, Played, LastPlayedDate) VALUES (?, ?, ?, 0, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = excluded.PlaybackPositionTicks, LastPlayedDate = excluded.LastPlayedDate"
       ).bind(userId, dbId, positionTicks).run();
     }
   } catch (e) {}
@@ -1590,8 +1592,8 @@ const handlePlayingStopped = async (c: any) => {
       }
       const dbId = item ? item.Id : rawItemId;
       await c.env.DB.prepare(
-        "INSERT INTO UserItemData (UserId, ItemId, PlaybackPositionTicks, Played, LastPlayedDate) VALUES (?, ?, ?, ?, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = excluded.PlaybackPositionTicks, Played = excluded.Played, LastPlayedDate = excluded.LastPlayedDate"
-      ).bind(userId, dbId, played ? 0 : positionTicks, played).run();
+        "INSERT INTO UserData (UserId, ItemId, PlaybackPositionTicks, Played, PlayCount, LastPlayedDate) VALUES (?, ?, ?, ?, ?, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = excluded.PlaybackPositionTicks, PlayCount = CASE WHEN excluded.Played = 1 AND UserData.Played = 0 THEN UserData.PlayCount + 1 ELSE UserData.PlayCount END, Played = excluded.Played, LastPlayedDate = excluded.LastPlayedDate"
+      ).bind(userId, dbId, played ? 0 : positionTicks, played, played ? 1 : 0).run();
     }
   } catch (e) {}
   return new Response(null, { status: 204 });
@@ -1618,7 +1620,7 @@ app.post("/Users/:userId/PlayingItems/:itemId/Progress", async (c) => {
       const item = await resolveItem(c.env.DB, rawItemId);
       const dbId = item ? item.Id : rawItemId;
       await c.env.DB.prepare(
-        "INSERT INTO UserItemData (UserId, ItemId, PlaybackPositionTicks, Played, LastPlayedDate) VALUES (?, ?, ?, 0, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = excluded.PlaybackPositionTicks, LastPlayedDate = excluded.LastPlayedDate"
+        "INSERT INTO UserData (UserId, ItemId, PlaybackPositionTicks, Played, LastPlayedDate) VALUES (?, ?, ?, 0, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = excluded.PlaybackPositionTicks, LastPlayedDate = excluded.LastPlayedDate"
       ).bind(userId, dbId, pos).run();
     }
   } catch (e) {}
@@ -1635,7 +1637,7 @@ const handlePlayedItem = async (c: any) => {
   const uuidId = item ? (item.Uuid || toValidUuid(item.Id)) : toValidUuid(rawItemId);
   try {
     await c.env.DB.prepare(
-      "INSERT INTO UserItemData (UserId, ItemId, PlaybackPositionTicks, Played, LastPlayedDate) VALUES (?, ?, 0, 1, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = 0, Played = 1, LastPlayedDate = excluded.LastPlayedDate"
+      "INSERT INTO UserData (UserId, ItemId, PlaybackPositionTicks, Played, PlayCount, LastPlayedDate) VALUES (?, ?, 0, 1, 1, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = 0, PlayCount = CASE WHEN UserData.Played = 0 THEN UserData.PlayCount + 1 ELSE UserData.PlayCount END, Played = 1, LastPlayedDate = excluded.LastPlayedDate"
     ).bind(userId, dbId).run();
   } catch (e) {}
   return c.json({
@@ -1659,7 +1661,7 @@ const handleUnplayedItem = async (c: any) => {
   const uuidId = item ? (item.Uuid || toValidUuid(item.Id)) : toValidUuid(rawItemId);
   try {
     await c.env.DB.prepare(
-      "INSERT INTO UserItemData (UserId, ItemId, PlaybackPositionTicks, Played, LastPlayedDate) VALUES (?, ?, 0, 0, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = 0, Played = 0, LastPlayedDate = excluded.LastPlayedDate"
+      "INSERT INTO UserData (UserId, ItemId, PlaybackPositionTicks, Played, PlayCount, LastPlayedDate) VALUES (?, ?, 0, 0, 0, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = 0, Played = 0, PlayCount = 0, LastPlayedDate = excluded.LastPlayedDate"
     ).bind(userId, dbId).run();
   } catch (e) {}
   return c.json({
@@ -1683,7 +1685,7 @@ const handleFavoriteItem = async (c: any) => {
   const uuidId = item ? (item.Uuid || toValidUuid(item.Id)) : toValidUuid(rawItemId);
   try {
     await c.env.DB.prepare(
-      "INSERT INTO UserItemData (UserId, ItemId, PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate) VALUES (?, ?, 0, 0, 1, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET IsFavorite = 1"
+      "INSERT INTO UserData (UserId, ItemId, PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate) VALUES (?, ?, 0, 0, 1, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET IsFavorite = 1"
     ).bind(userId, dbId).run();
   } catch (e) {}
   return c.json({
@@ -1706,7 +1708,7 @@ const handleUnfavoriteItem = async (c: any) => {
   const uuidId = item ? (item.Uuid || toValidUuid(item.Id)) : toValidUuid(rawItemId);
   try {
     await c.env.DB.prepare(
-      "INSERT INTO UserItemData (UserId, ItemId, PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate) VALUES (?, ?, 0, 0, 0, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET IsFavorite = 0"
+      "INSERT INTO UserData (UserId, ItemId, PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate) VALUES (?, ?, 0, 0, 0, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET IsFavorite = 0"
     ).bind(userId, dbId).run();
   } catch (e) {}
   return c.json({
@@ -2443,7 +2445,7 @@ app.get("/users/:userId/items/:itemId/intros", (c) =>
   c.json({ Items: [], TotalRecordCount: 0, StartIndex: 0 }),
 );
 
-async function fetchUserItemDataMap(db: any, userId: string, itemIds: string[]): Promise<Map<string, any>> {
+async function fetchUserDataMap(db: any, userId: string, itemIds: string[]): Promise<Map<string, any>> {
   const map = new Map<string, any>();
   if (!itemIds || itemIds.length === 0) return map;
   for (let i = 0; i < itemIds.length; i += 50) {
@@ -2451,13 +2453,13 @@ async function fetchUserItemDataMap(db: any, userId: string, itemIds: string[]):
     const placeholders = chunk.map(() => "?").join(",");
     try {
       const { results } = await db.prepare(
-        `SELECT ItemId, PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate FROM UserItemData WHERE UserId = ? AND ItemId IN (${placeholders})`
+        `SELECT ItemId, PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate FROM UserData WHERE UserId = ? AND ItemId IN (${placeholders})`
       ).bind(userId, ...chunk).all();
       for (const r of (results || [])) {
         map.set(r.ItemId, r);
       }
     } catch (e) {
-      console.error("fetchUserItemDataMap error:", e);
+      console.error("fetchUserDataMap error:", e);
     }
   }
   return map;
@@ -2466,13 +2468,14 @@ async function fetchUserItemDataMap(db: any, userId: string, itemIds: string[]):
 function buildUserData(itemId: string, dataRow: any, runTimeTicks?: number) {
   const ticks = dataRow?.PlaybackPositionTicks || 0;
   const played = !!dataRow?.Played;
+  const playCount = Number(dataRow?.PlayCount ?? (played ? 1 : 0));
   const playedPct = (runTimeTicks && runTimeTicks > 0)
     ? Math.min(100, Math.round((ticks / runTimeTicks) * 1000) / 10)
     : (played ? 100 : 0);
 
   return {
     PlaybackPositionTicks: ticks,
-    PlayCount: played ? 1 : 0,
+    PlayCount: Number.isFinite(playCount) ? playCount : (played ? 1 : 0),
     IsFavorite: !!dataRow?.IsFavorite,
     Played: played,
     PlayedPercentage: playedPct,
@@ -2833,7 +2836,7 @@ const handleResume = async (c: any) => {
              MAX(u.IsFavorite) as IsFavorite, 
              MAX(u.LastPlayedDate) as LastPlayedDate, 
              i.* 
-      FROM UserItemData u 
+      FROM UserData u 
       JOIN Items i ON (u.ItemId = i.Id OR u.ItemId = i.Uuid)
       WHERE u.UserId = ? AND u.Played = 0 AND u.PlaybackPositionTicks > 0 ${typeFilter}
       GROUP BY i.Id
@@ -2965,7 +2968,7 @@ const handleLatestItems = async (c: any) => {
 
   const { results } = await c.env.DB.prepare(sql).bind(...params).all();
   const itemIds = results.map((r: any) => r.Id);
-  const userDataMap = await fetchUserItemDataMap(c.env.DB, userId, itemIds);
+  const userDataMap = await fetchUserDataMap(c.env.DB, userId, itemIds);
 
   const items = results.map((row: any) => {
     const isVideo = row.Type === "Movie" || row.Type === "Episode";
@@ -3358,7 +3361,7 @@ const getItemById = async (c: any, itemId: string) => {
   let userItemData: any = null;
   try {
     userItemData = await c.env.DB.prepare(
-      "SELECT PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate FROM UserItemData WHERE UserId = ? AND (ItemId = ? OR ItemId = ?)"
+      "SELECT PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate FROM UserData WHERE UserId = ? AND (ItemId = ? OR ItemId = ?)"
     ).bind(userId, row.Id, itemUuid).first();
   } catch (e) {}
 
@@ -4128,7 +4131,7 @@ const itemsHandler = async (c: any) => {
   // -----------------------------
 
   const itemIds = results.map((r: any) => r.Id);
-  const userDataMap = await fetchUserItemDataMap(c.env.DB, userId, itemIds);
+  const userDataMap = await fetchUserDataMap(c.env.DB, userId, itemIds);
 
   const jellyfinItems: any[] = [];
   const groupedItemsMap = new Map<string, any>();
@@ -4358,7 +4361,7 @@ const handleShowsEpisodes = async (c: any) => {
   }
 
   const itemIds = results.map((r: any) => r.Id);
-  const userDataMap = await fetchUserItemDataMap(c.env.DB, userId, itemIds);
+  const userDataMap = await fetchUserDataMap(c.env.DB, userId, itemIds);
 
   const seriesYear = series?.ProductionYear || 2024;
   const seriesPremiere = series?.PremiereDate || `${seriesYear}-01-01T00:00:00.0000000Z`;
@@ -4783,8 +4786,8 @@ const handleNextUp = async (c: any) => {
       ) as rn
       FROM Items 
       WHERE Type = 'Episode' 
-        AND Id NOT IN (SELECT ItemId FROM UserItemData WHERE UserId = ? AND Played = 1) 
-        AND COALESCE(Uuid,'') NOT IN (SELECT ItemId FROM UserItemData WHERE UserId = ? AND Played = 1)
+        AND Id NOT IN (SELECT ItemId FROM UserData WHERE UserId = ? AND Played = 1) 
+        AND COALESCE(Uuid,'') NOT IN (SELECT ItemId FROM UserData WHERE UserId = ? AND Played = 1)
   `;
   const params: any[] = [userId, userId];
   if (seriesId) {
@@ -4795,7 +4798,7 @@ const handleNextUp = async (c: any) => {
   const { results } = await c.env.DB.prepare(sql).bind(...params).all();
 
   const itemIds = results.map((r: any) => r.Id);
-  const userDataMap = await fetchUserItemDataMap(c.env.DB, userId, itemIds);
+  const userDataMap = await fetchUserDataMap(c.env.DB, userId, itemIds);
 
   const seriesCache = new Map<string, any>();
   if (series) seriesCache.set(series.Id, series);
