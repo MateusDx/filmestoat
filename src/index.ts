@@ -5243,7 +5243,7 @@ const streamHandler = async (c: any) => {
 
     // Segmentos Stoat são entregues pelo Worker para padronizar MIME,
     // autenticação e suporte a Range em todos os clientes Jellyfin.
-    const segmentMatch = path.match(/\\/segments\\/(\\d+)\\.ts$/i);
+    const segmentMatch = path.match(/\/segments\/(\d+)\.ts$/i);
     if (segmentMatch && Number(item.StoatPartCount || 0) > 0) {
       const partNo = Number(segmentMatch[1]);
       if (!Number.isSafeInteger(partNo) || partNo < 0) return c.text("Segmento inválido", 400);
@@ -5251,7 +5251,7 @@ const streamHandler = async (c: any) => {
         "SELECT AttachmentId, Filename FROM StoatParts WHERE ItemId = ? AND PartNo = ?"
       ).bind(item.Id, partNo).first() as any;
       if (!part?.AttachmentId) return c.text("Segmento não encontrado", 404);
-      const filename = /^part_\\d+\\.ts$/i.test(String(part.Filename || ""))
+      const filename = /^part_\d+\.ts$/i.test(String(part.Filename || ""))
         ? String(part.Filename)
         : `part_${String(partNo).padStart(5, "0")}.ts`;
       const upstreamUrl = `https://cdn.stoatusercontent.com/attachments/${encodeURIComponent(part.AttachmentId)}/${filename}`;
