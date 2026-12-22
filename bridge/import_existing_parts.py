@@ -143,6 +143,14 @@ def main() -> int:
             item_id = str(map_value) if map_value else ""
             create_missing = bool(item_id and item_id.startswith("stoat_movie_"))
         if not item_id:
+            if expected_type == "Episode":
+                print(
+                    f"[MAPEAMENTO OBRIGATÓRIO] {media_id} ({title}): séries não são "
+                    "associadas por título de episódio. Informe itemId ou seriesTitle, "
+                    "seasonNumber e episodeNumber no JSON de mapeamento."
+                )
+                skipped += 1
+                continue
             try:
                 match = find_item(args.worker_url, args.secret, title, expected_type)
             except Exception as exc:
@@ -151,14 +159,10 @@ def main() -> int:
                 continue
             if match:
                 item_id = str(match["Id"])
-            elif expected_type == "Movie":
+            else:
                 # Filmes podem ser criados numa biblioteca virtual Filme, sem Drive.
                 item_id = f"stoat_movie_{media_id}"
                 create_missing = True
-            else:
-                print(f"[SEM CORRESPONDÊNCIA] {media_id} ({title}): adicione seriesTitle, seasonNumber e episodeNumber ao JSON de mapeamento.")
-                skipped += 1
-                continue
 
         if item_id in used_item_ids:
             print(f"[DUPLICADO] {media_id} ({title}): o Items.Id {item_id} já foi associado a outro registro desta bridge. Informe o mapeamento correto.")
