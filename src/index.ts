@@ -1636,7 +1636,7 @@ app.post("/Users/:userId/PlayingItems/:itemId", (c) => new Response(null, { stat
 app.post("/users/:userId/playingitems/:itemId", (c) => new Response(null, { status: 204 }));
 app.post("/Users/:userId/PlayingItems/:itemId/Progress", async (c) => {
   try {
-    const userId = toValidUuid(c.req.param("userId"));
+    const userId = currentUserId(c);
     const rawItemId = c.req.param("itemId");
     const pos = parseInt(c.req.query("positionTicks") || c.req.query("PositionTicks") || "0");
     if (rawItemId && pos > 0) {
@@ -1653,7 +1653,7 @@ app.delete("/Users/:userId/PlayingItems/:itemId", (c) => new Response(null, { st
 app.delete("/users/:userId/playingitems/:itemId", (c) => new Response(null, { status: 204 }));
 
 const handlePlayedItem = async (c: any) => {
-  const userId = toValidUuid(c.req.param("userId"));
+  const userId = currentUserId(c);
   const rawItemId = c.req.param("itemId");
   const item = await resolveItem(c.env.DB, rawItemId);
   const dbId = item ? item.Id : rawItemId;
@@ -1677,7 +1677,7 @@ app.post("/Users/:userId/PlayedItems/:itemId", handlePlayedItem);
 app.post("/users/:userId/playeditems/:itemId", handlePlayedItem);
 
 const handleUnplayedItem = async (c: any) => {
-  const userId = toValidUuid(c.req.param("userId"));
+  const userId = currentUserId(c);
   const rawItemId = c.req.param("itemId");
   const item = await resolveItem(c.env.DB, rawItemId);
   const dbId = item ? item.Id : rawItemId;
@@ -1701,7 +1701,7 @@ app.delete("/Users/:userId/PlayedItems/:itemId", handleUnplayedItem);
 app.delete("/users/:userId/playeditems/:itemId", handleUnplayedItem);
 
 const handleFavoriteItem = async (c: any) => {
-  const userId = toValidUuid(c.req.param("userId"));
+  const userId = currentUserId(c);
   const rawItemId = c.req.param("itemId");
   const item = await resolveItem(c.env.DB, rawItemId);
   const dbId = item ? item.Id : rawItemId;
@@ -1724,7 +1724,7 @@ app.post("/Users/:userId/FavoriteItems/:itemId", handleFavoriteItem);
 app.post("/users/:userId/favoriteitems/:itemId", handleFavoriteItem);
 
 const handleUnfavoriteItem = async (c: any) => {
-  const userId = toValidUuid(c.req.param("userId"));
+  const userId = currentUserId(c);
   const rawItemId = c.req.param("itemId");
   const item = await resolveItem(c.env.DB, rawItemId);
   const dbId = item ? item.Id : rawItemId;
