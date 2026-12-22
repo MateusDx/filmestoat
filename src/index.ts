@@ -3177,7 +3177,7 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
   return {
     Protocol: hasStoatHls ? "Http" : "File",
     Id: mediaId,
-    Path: `/media/${row.Name}`,
+    Path: hasStoatHls ? directUrl : `/media/${row.Name}`,
     Type: "Default",
     Container: hasStoatHls ? "m3u8" : container,
     Size: row.Size || 100000000,
@@ -5022,13 +5022,24 @@ app.all("/videos/:itemId/subtitles*", handleSubtitles);
 
    const duration = Number(body.durationSeconds ?? body.DurationSeconds ?? totalDuration);
    const size = Number(body.sizeBytes ?? body.SizeBytes ?? item.Size ?? 0);
+   const mediaInfo = body.mediaInfo ?? body.MediaInfo ?? null;
    if (!Number.isFinite(duration) || duration <= 0 || duration > 24 * 60 * 60) {
      return c.json({ error: "Duração total inválida." }, 400);
    }
+   let mediaInfoJson: string | null = null;
+   if (mediaInfo !== null) {
+     try {
+       mediaInfoJson = typeof mediaInfo === "string" ? mediaInfo : JSON.stringify(mediaInfo);
+       if (mediaInfoJson.length > 1024 * 1024) return c.json({ error: "MediaInfo excede 1 MB." }, 413);
+       JSON.parse(mediaInfoJson);
+     } catch {
+       return c.json({ error: "MediaInfo inválido." }, 400);
+     }
+   }
 
    await c.env.DB.prepare(
-     "UPDATE Items SET StoatSegments = ?, StoatDuration = ?, PlaybackSource = 'stoat', Size = CASE WHEN ? > 0 THEN ? ELSE Size END WHERE Id = ?"
-   ).bind(JSON.stringify(segments), duration, Number.isFinite(size) ? size : 0, Number.isFinite(size) ? size : 0, item.Id).run();
+     "UPDATE Items SET StoatSegments = ?, StoatDuration = ?, PlaybackSource = 'stoat', MediaInfo = COALESCE(?, MediaInfo), Size = CASE WHEN ? > 0 THEN ? ELSE Size END WHERE Id = ?"
+   ).bind(JSON.stringify(segments), duration, mediaInfoJson, Number.isFinite(size) ? size : 0, Number.isFinite(size) ? size : 0, item.Id).run();
 
    return c.json({
      success: true,
