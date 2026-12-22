@@ -73,6 +73,11 @@ def register_with_filmestoat(title, kind, media_id, duration, parts, playlist):
         return None
 
     expected_type = "Movie" if kind.strip().casefold() in ("filme", "movie", "movies") else "Episode"
+    if expected_type == "Episode":
+        raise RuntimeError(
+            "O registro automático de séries foi bloqueado para evitar associar episódios "
+            "homônimos à série errada. Use bridge/import_existing_parts.py com mapeamento explícito."
+        )
     headers = {"Authorization": f"Bearer {FILMESTOAT_INGEST_SECRET}"}
     catalog = requests.get(
         f"{FILMESTOAT_URL}/internal/stoat/catalog",
