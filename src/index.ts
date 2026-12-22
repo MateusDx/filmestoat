@@ -5066,7 +5066,7 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
      if (["filme", "movie", "movies"].includes(kind)) {
        // Nunca reutiliza uma biblioteca Drive só porque ela também se chama "Filme".
        const existingLibrary: any = await c.env.DB.prepare(
-         "SELECT Id, FolderId FROM Libraries WHERE LOWER(Name) = 'filme' AND (FolderId LIKE 'stoat://%' OR FolderId LIKE 'stoat_%') ORDER BY CASE WHEN Id = 'stoat_library_filmes' THEN 0 ELSE 1 END LIMIT 1"
+         "SELECT Id, FolderId FROM Libraries WHERE LOWER(Name) = 'filme' AND (FolderId LIKE 'stoat://%' OR substr(FolderId, 1, 6) = 'stoat_') ORDER BY CASE WHEN Id = 'stoat_library_filmes' THEN 0 ELSE 1 END LIMIT 1"
        ).first();
        const libraryId = String(existingLibrary?.Id || "stoat_library_filmes");
        rawItemId = rawItemId || ("stoat_movie_" + mediaId);
@@ -5093,7 +5093,7 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
        }
        // Nunca reutiliza uma biblioteca Drive só porque ela também se chama "Série".
        const existingLibrary: any = await c.env.DB.prepare(
-         "SELECT Id, FolderId FROM Libraries WHERE LOWER(Name) IN ('série', 'serie') AND (FolderId LIKE 'stoat://%' OR FolderId LIKE 'stoat_%') ORDER BY CASE WHEN Id = 'stoat_library_series' THEN 0 ELSE 1 END LIMIT 1"
+         "SELECT Id, FolderId FROM Libraries WHERE LOWER(Name) IN ('série', 'serie') AND (FolderId LIKE 'stoat://%' OR substr(FolderId, 1, 6) = 'stoat_') ORDER BY CASE WHEN Id = 'stoat_library_series' THEN 0 ELSE 1 END LIMIT 1"
        ).first();
        const libraryId = String(existingLibrary?.Id || "stoat_library_series");
        const seriesId = "stoat_series_" + toValidUuid("stoat_series:" + seriesTitle);
