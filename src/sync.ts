@@ -112,6 +112,8 @@ export async function runSync(env: any) {
       const libraryId = lib.Id;
       const libraryFolderId = lib.FolderId;
       if (!libraryFolderId) continue;
+      // Bibliotecas alimentadas exclusivamente por anexos Stoat não são pastas do Google Drive.
+      if (String(libraryFolderId).startsWith("stoat://")) continue;
       // Skip libraries that silently point to "root" when a Shared Drive is
       // configured  - "root" + teamDriveId = entire Shared Drive, not intended.
       if (libraryFolderId === "root" && gdrive.teamDriveId) continue;
