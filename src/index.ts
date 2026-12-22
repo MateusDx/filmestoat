@@ -2323,11 +2323,10 @@ app.get("/Backup/:fileId", async (c) => {
 
 // 3.1. Views (Bibliotecas: Series-Dub, etc)
 const handleUserViews = async (c: any) => {
-  const rawUserId = c.req.param("userId") || c.req.query("userId") || c.req.query("UserId");
-  const userId = toValidUuid(rawUserId);
+  const userId = currentUserId(c);
   let enabledFolders: string[] | null = null;
   try {
-    const user: any = await c.env.DB.prepare("SELECT Policy FROM Users WHERE Id = ? OR Id = ?").bind(rawUserId, userId).first();
+    const user: any = await c.env.DB.prepare("SELECT Policy FROM Users WHERE Id = ?").bind(userId).first();
     if (user && user.Policy) {
       const pol = JSON.parse(user.Policy);
       if (pol.EnableAllFolders === false && Array.isArray(pol.EnabledFolders)) {
@@ -2369,20 +2368,17 @@ app.get("/Users/:userId/views", handleUserViews);
 app.get("/users/:userId/Views", handleUserViews);
 
 const handleUserViewsGeneral = async (c: any) => {
-  const rawUserId = c.req.query("userId") || c.req.query("UserId");
-  const userId = rawUserId ? toValidUuid(rawUserId) : null;
+  const userId = currentUserId(c);
   let enabledFolders: string[] | null = null;
-  if (userId) {
-    try {
-      const user: any = await c.env.DB.prepare("SELECT Policy FROM Users WHERE Id = ? OR Id = ?").bind(rawUserId, userId).first();
-      if (user && user.Policy) {
-        const pol = JSON.parse(user.Policy);
-        if (pol.EnableAllFolders === false && Array.isArray(pol.EnabledFolders)) {
-          enabledFolders = pol.EnabledFolders;
-        }
+  try {
+    const user: any = await c.env.DB.prepare("SELECT Policy FROM Users WHERE Id = ?").bind(userId).first();
+    if (user && user.Policy) {
+      const pol = JSON.parse(user.Policy);
+      if (pol.EnableAllFolders === false && Array.isArray(pol.EnabledFolders)) {
+        enabledFolders = pol.EnabledFolders;
       }
-    } catch (e) {}
-  }
+    }
+  } catch (e) {}
 
   let { results } = await c.env.DB.prepare("SELECT * FROM Libraries").all();
   if (enabledFolders) {
@@ -2862,7 +2858,7 @@ const parseMediaInfo = (row: any) => {
 // Home Screen & Latest & Search Handlers
 const handleResume = async (c: any) => {
   try {
-    const userId = c.req.param("userId") || c.req.query("userId") || currentUserId(c);
+    const userId = currentUserId(c);
     const mediaTypes = c.req.query("mediaTypes") || c.req.query("MediaTypes");
     let typeFilter = "AND i.Type IN ('Movie', 'Episode')";
     if (mediaTypes) {
@@ -2974,7 +2970,7 @@ app.get("/Users/:userId/Items/Resume", handleResume);
 app.get("/users/:userId/items/resume", handleResume);
 
 const handleLatestItems = async (c: any) => {
-  const userId = c.req.param("userId") || c.req.query("userId") || currentUserId(c);
+  const userId = currentUserId(c);
   let parentId = c.req.query("parentId") || c.req.query("ParentId");
   const limit = parseInt(c.req.query("limit") || c.req.query("Limit") || "16");
   const types = getQueryArray(c, "includeItemTypes");
@@ -3248,7 +3244,7 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
 
 // Helper to get Item by Id from DB
 const getItemById = async (c: any, itemId: string) => {
-  const userId = c.req.param("userId") || c.req.query("userId") || currentUserId(c);
+  const userId = currentUserId(c);
   
   // 1. Check if Library (by Id or Uuid)
   const lib = await resolveLibrary(c.env.DB, itemId);
@@ -3929,7 +3925,7 @@ app.post("/Items/:itemId/RemoteImages/Download", async (c) => {
 });
 
 const itemsHandler = async (c: any) => {
-  const userId = c.req.param("userId") || c.req.query("userId") || c.req.query("UserId") || currentUserId(c);
+  const userId = currentUserId(c);
   let parentId = c.req.query("parentId") || c.req.query("ParentId");
   const ids = c.req.query("ids") || c.req.query("Ids");
   const includeItemTypes = getQueryArray(c, "includeItemTypes");
@@ -4339,7 +4335,7 @@ app.get("/Shows/:itemId/Seasons", handleShowsSeasons);
 app.get("/shows/:itemId/seasons", handleShowsSeasons);
 
 const handleShowsEpisodes = async (c: any) => {
-  const userId = c.req.param("userId") || c.req.query("userId") || c.req.query("UserId") || currentUserId(c);
+  const userId = currentUserId(c);
   const itemId = c.req.param("itemId"); // series id or season id
   const rawSeasonId = c.req.query("seasonId") || c.req.query("SeasonId");
 
@@ -4815,7 +4811,7 @@ app.post("/items/remotesearch/apply/:itemId", handleRemoteSearchApply);
 
 // Shows NextUp endpoint
 const handleNextUp = async (c: any) => {
-  const userId = c.req.param("userId") || c.req.query("userId") || c.req.query("UserId") || currentUserId(c);
+  const userId = currentUserId(c);
   const rawSeriesId = c.req.query("seriesId") || c.req.query("SeriesId");
   let series: any = null;
   let seriesId = rawSeriesId;
