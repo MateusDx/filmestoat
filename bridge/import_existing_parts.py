@@ -88,7 +88,7 @@ def find_item(worker_url: str, secret: str, title: str, expected_type: str) -> d
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Importa IDs de anexos Stoat já existentes para o Filmestoat.")
-    parser.add_argument("--db", default="bridge.db", help="Caminho do SQLite da bridge (padrão: bridge.db).")
+    parser.add_argument("--db", default="data/bridge.db", help="Caminho do SQLite da bridge (padrão: data/bridge.db).")
     parser.add_argument("--playlist-dir", default="data/library", help="Pasta com as playlists HLS locais.")
     parser.add_argument("--worker-url", default=os.getenv("FILMESTOAT_URL", ""), help="URL base do Worker Filmestoat.")
     parser.add_argument("--secret", default=os.getenv("FILMESTOAT_INGEST_SECRET", ""), help="Secret STOAT_INGEST_SECRET.")
