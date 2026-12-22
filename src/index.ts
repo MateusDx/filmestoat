@@ -5078,11 +5078,17 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
        return c.json({ error: "Para criar item, informe mediaId e title válidos." }, 400);
      }
      if (["filme", "movie", "movies"].includes(kind)) {
-       const libraryId = "stoat_library_filmes";
+       // Reutiliza a biblioteca Filme já existente; só cria uma virtual Stoat se não houver.
+       const existingLibrary: any = await c.env.DB.prepare(
+         "SELECT Id FROM Libraries WHERE LOWER(Name) = 'filme' ORDER BY CASE WHEN Id = 'filme' THEN 0 ELSE 1 END LIMIT 1"
+       ).first();
+       const libraryId = String(existingLibrary?.Id || "stoat_library_filmes");
        rawItemId = rawItemId || ("stoat_movie_" + mediaId);
-       await c.env.DB.prepare(
-         "INSERT OR IGNORE INTO Libraries (Id, Name, FolderId, CollectionType, Uuid) VALUES (?, 'Filme', 'stoat://filmes', 'movies', ?)"
-       ).bind(libraryId, toValidUuid(libraryId)).run();
+       if (!existingLibrary) {
+         await c.env.DB.prepare(
+           "INSERT OR IGNORE INTO Libraries (Id, Name, FolderId, CollectionType, Uuid) VALUES (?, 'Filme', 'stoat://filmes', 'movies', ?)"
+         ).bind(libraryId, toValidUuid(libraryId)).run();
+       }
        await c.env.DB.prepare(
          "INSERT OR IGNORE INTO Items (Id, LibraryId, Type, Name, Uuid) VALUES (?, ?, 'Movie', ?, ?)"
        ).bind(rawItemId, libraryId, title, toValidUuid(rawItemId)).run();
@@ -5095,13 +5101,19 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
        if (!seriesTitle || seriesTitle.length > 300 || !Number.isInteger(seasonNumber) || seasonNumber < 1 || seasonNumber > 999 || !Number.isInteger(episodeNumber) || episodeNumber < 1 || episodeNumber > 999) {
          return c.json({ error: "Para criar episódio, informe seriesTitle, seasonNumber e episodeNumber válidos." }, 422);
        }
-       const libraryId = "stoat_library_series";
+       // Reutiliza a biblioteca Série já existente; não cria uma categoria duplicada.
+       const existingLibrary: any = await c.env.DB.prepare(
+         "SELECT Id FROM Libraries WHERE LOWER(Name) IN ('série', 'serie') ORDER BY CASE WHEN Id = 'serie' THEN 0 ELSE 1 END LIMIT 1"
+       ).first();
+       const libraryId = String(existingLibrary?.Id || "stoat_library_series");
        const seriesId = "stoat_series_" + toValidUuid("stoat_series:" + seriesTitle);
        const seasonId = "stoat_season_" + toValidUuid(seriesId + ":" + seasonNumber);
        rawItemId = rawItemId || ("stoat_episode_" + mediaId);
-       await c.env.DB.prepare(
-         "INSERT OR IGNORE INTO Libraries (Id, Name, FolderId, CollectionType, Uuid) VALUES (?, 'Série', 'stoat://series', 'tvshows', ?)"
-       ).bind(libraryId, toValidUuid(libraryId)).run();
+       if (!existingLibrary) {
+         await c.env.DB.prepare(
+           "INSERT OR IGNORE INTO Libraries (Id, Name, FolderId, CollectionType, Uuid) VALUES (?, 'Série', 'stoat://series', 'tvshows', ?)"
+         ).bind(libraryId, toValidUuid(libraryId)).run();
+       }
        await c.env.DB.batch([
          c.env.DB.prepare(
            "INSERT OR IGNORE INTO Items (Id, LibraryId, Type, Name, Uuid) VALUES (?, ?, 'Series', ?, ?)"
