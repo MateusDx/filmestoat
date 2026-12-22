@@ -14,3 +14,6 @@ RCLONE_PASS=""
 RCLONE_SALT=""
 
 # Default initial Jellyfin login: admin / admin (change it inside Jellyfin Dashboard)
+
+# Shared secret for the local Stoat bridge (use a random value; never commit the real secret)
+STOAT_INGEST_SECRET="replace-with-a-long-random-secret"
