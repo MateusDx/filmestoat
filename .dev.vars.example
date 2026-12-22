@@ -13,7 +13,7 @@ TMDB_API_KEY="your_tmdb_api_key_here"
 RCLONE_PASS=""
 RCLONE_SALT=""
 
-# Default initial Jellyfin login: admin / admin (change it inside Jellyfin Dashboard)
+# Configure INITIAL_ADMIN_PASSWORD only as a Cloudflare Worker secret (16+ characters). Never use a default password.
 
 # Shared secret for the local Stoat bridge (use a random value; never commit the real secret)
 STOAT_INGEST_SECRET="replace-with-a-long-random-secret"
