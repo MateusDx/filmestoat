@@ -5070,7 +5070,7 @@ app.all("/videos/:itemId/subtitles*", handleSubtitles);
      const batch = segments.slice(i, i + 100).map((part, offset) =>
        c.env.DB.prepare(
          "INSERT OR REPLACE INTO StoatParts (ItemId, PartNo, AttachmentId, Filename, Duration, Size) VALUES (?, ?, ?, ?, ?, ?)"
-       ).bind(item.Id, i + offset, part.attachmentId, String(rawSegments[i + offset]?.filename || rawSegments[i + offset]?.Filename || ""), part.duration, Number(rawSegments[i + offset]?.size || rawSegments[i + offset]?.Size || 0))
+       ).bind(item.Id, i + offset, part.attachmentId, String(rawSegments[i + offset]?.filename || rawSegments[i + offset]?.Filename || ""), part.duration, Math.max(0, Number(rawSegments[i + offset]?.size || rawSegments[i + offset]?.Size || 0) || 0))
      );
      await c.env.DB.batch(batch);
    }
