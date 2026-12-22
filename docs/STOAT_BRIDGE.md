@@ -45,7 +45,7 @@ Corpo:
 - `attachmentId`: ID retornado pelo upload do anexo Stoat, não a URL completa.
 - `duration`: duração em segundos do segmento correspondente, na mesma ordem da playlist.
 - `durationSeconds`: duração total do vídeo. Se omitida, a soma das durações dos segmentos será usada.
-- `sizeBytes`: tamanho original do vídeo; opcional.
+- `sizeBytes`: soma dos tamanhos dos segmentos HLS; opcional. Atualiza `Items.Size` com o tamanho armazenado no Stoat.
 - `mediaInfo`: JSON do `ffprobe` (format e streams); opcional, recomendado para informar codecs, faixas de áudio/legenda, resolução e duração ao player.
 
 A bridge só deve chamar esse endpoint depois que **todos** os segmentos tiverem sido enviados com sucesso. Para importar os 315 segmentos já enviados, basta ler os registros locais de `parts` em ordem de `part_no` e enviar os IDs existentes; não é necessário reenviar os arquivos ao Stoat. Em caso de erro ou upload parcial, não publique um manifesto incompleto.
