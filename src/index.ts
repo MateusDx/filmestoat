@@ -3004,8 +3004,6 @@ const handleLatestItems = async (c: any) => {
 
   const { results } = await c.env.DB.prepare(sql).bind(...params).all();
   await fetchStoatPartCounts(c.env.DB, results);
-  await fetchStoatPartCounts(c.env.DB, results);
-  await fetchStoatPartCounts(c.env.DB, results);
   const itemIds = results.map((r: any) => r.Id);
   const userDataMap = await fetchUserDataMap(c.env.DB, userId, itemIds);
 
@@ -4172,6 +4170,7 @@ const itemsHandler = async (c: any) => {
   }
   // -----------------------------
 
+  await fetchStoatPartCounts(c.env.DB, results);
   const itemIds = results.map((r: any) => r.Id);
   const userDataMap = await fetchUserDataMap(c.env.DB, userId, itemIds);
 
@@ -4402,6 +4401,7 @@ const handleShowsEpisodes = async (c: any) => {
     }
   }
 
+  await fetchStoatPartCounts(c.env.DB, results);
   const itemIds = results.map((r: any) => r.Id);
   const userDataMap = await fetchUserDataMap(c.env.DB, userId, itemIds);
 
@@ -4839,6 +4839,7 @@ const handleNextUp = async (c: any) => {
   sql += ") WHERE rn = 1 ORDER BY DateCreated DESC LIMIT 10";
   const { results } = await c.env.DB.prepare(sql).bind(...params).all();
 
+  await fetchStoatPartCounts(c.env.DB, results);
   const itemIds = results.map((r: any) => r.Id);
   const userDataMap = await fetchUserDataMap(c.env.DB, userId, itemIds);
 
