@@ -17,6 +17,10 @@ from pathlib import Path
 from typing import Any
 
 import requests
+from dotenv import load_dotenv
+
+# Permite executar o importador diretamente na pasta da bridge usando o mesmo .env.
+load_dotenv()
 
 
 def norm(value: str) -> str:
