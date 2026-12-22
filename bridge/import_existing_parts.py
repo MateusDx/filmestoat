@@ -92,8 +92,8 @@ def find_item(worker_url: str, secret: str, title: str, expected_type: str) -> d
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Importa IDs de anexos Stoat já existentes para o Filmestoat.")
-    parser.add_argument("--db", default="data/bridge.db", help="Caminho do SQLite da bridge (padrão: data/bridge.db).")
-    parser.add_argument("--playlist-dir", default="data/library", help="Pasta com as playlists HLS locais.")
+    parser.add_argument("--db", default="", help="Caminho do SQLite da bridge (detecta data/bridge.db ou bridge/data/bridge.db).")
+    parser.add_argument("--playlist-dir", default="", help="Pasta com as playlists HLS locais (detecta a pasta library correspondente).")
     parser.add_argument("--worker-url", default=os.getenv("FILMESTOAT_URL", ""), help="URL base do Worker Filmestoat.")
     parser.add_argument("--secret", default=os.getenv("FILMESTOAT_INGEST_SECRET", ""), help="Secret STOAT_INGEST_SECRET.")
     parser.add_argument("--mapping", default="", help="JSON opcional com mapeamento media_id -> Items.Id.")
@@ -102,10 +102,13 @@ def main() -> int:
 
     if not args.worker_url or not args.secret:
         parser.error("Informe --worker-url e --secret ou defina FILMESTOAT_URL e FILMESTOAT_INGEST_SECRET.")
-    db_path = Path(args.db)
+    data_dir = Path(os.getenv("DATA_DIR", "data"))
+    if not data_dir.exists() and Path("bridge/data").exists():
+        data_dir = Path("bridge/data")
+    db_path = Path(args.db) if args.db else data_dir / "bridge.db"
     if not db_path.is_file():
-        parser.error(f"Banco local não encontrado: {db_path}")
-    playlist_dir = Path(args.playlist_dir)
+        parser.error(f"Banco local não encontrado: {db_path}. Use --db para informar o caminho correto.")
+    playlist_dir = Path(args.playlist_dir) if args.playlist_dir else data_dir / "library"
     mapping = load_mapping(Path(args.mapping) if args.mapping else None)
 
     conn = sqlite3.connect(str(db_path))
