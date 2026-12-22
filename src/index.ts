@@ -343,6 +343,7 @@ export function classifyRoute(method: string, rawPath: string): Access {
   if (m === "POST" && p === "/api/oauth/exchange") return "anon";
   // Endpoint de ingestão da bridge: autenticação própria por segredo compartilhado.
   if (m === "POST" && p === "/internal/stoat/ingest") return "anon";
+  if (read && p === "/internal/stoat/catalog") return "anon";
   if (p === "/system/ping") return "anon";
   if (read && (
     p === "/system/info/public" ||
@@ -5010,15 +5011,17 @@ app.all("/Videos/:itemId/Subtitles*", handleSubtitles);
 app.all("/videos/:itemId/subtitles*", handleSubtitles);
 
 
+const isStoatBridgeAuthorized = (c: any): boolean => {
+  const configuredSecret = String(c.env.STOAT_INGEST_SECRET || "").trim();
+  const authorization = c.req.header("Authorization") || "";
+  const suppliedSecret = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  return !!configuredSecret && !!suppliedSecret && suppliedSecret === configuredSecret;
+};
+
  // Ingestão segura do manifesto HLS publicado pela bridge local no Stoat.
  // O segredo é independente da sessão Jellyfin e nunca é devolvido pela API.
  app.post("/internal/stoat/ingest", async (c) => {
-   const configuredSecret = String(c.env.STOAT_INGEST_SECRET || "").trim();
-   const authorization = c.req.header("Authorization") || "";
-   const suppliedSecret = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
-   if (!configuredSecret || !suppliedSecret || suppliedSecret !== configuredSecret) {
-     return c.json({ error: "Unauthorized" }, 401);
-   }
+   if (!isStoatBridgeAuthorized(c)) return c.json({ error: "Unauthorized" }, 401);
 
    const body: any = await c.req.json().catch(() => null);
    if (!body || typeof body !== "object") return c.json({ error: "JSON inválido" }, 400);
@@ -5087,6 +5090,19 @@ app.all("/videos/:itemId/subtitles*", handleSubtitles);
      durationSeconds: duration,
      playbackSource: "stoat",
    });
+ });
+
+ 
+ // Catálogo privado para a bridge mapear títulos locais aos Items.Id do Filmestoat.
+ app.get("/internal/stoat/catalog", async (c) => {
+   if (!isStoatBridgeAuthorized(c)) return c.json({ error: "Unauthorized" }, 401);
+   const query = String(c.req.query("q") || "").trim();
+   const limitRaw = Number(c.req.query("limit") || 100);
+   const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(500, Math.floor(limitRaw))) : 100;
+   const result = query
+     ? await c.env.DB.prepare("SELECT Id, Uuid, Name, Type, LibraryId, ParentId FROM Items WHERE Type IN ('Movie', 'Episode') AND LOWER(Name) LIKE LOWER(?) ORDER BY Name LIMIT ?").bind(`%${query}%`, limit).all()
+     : await c.env.DB.prepare("SELECT Id, Uuid, Name, Type, LibraryId, ParentId FROM Items WHERE Type IN ('Movie', 'Episode') ORDER BY Name LIMIT ?").bind(limit).all();
+   return c.json({ Items: result.results || [], TotalRecordCount: (result.results || []).length });
  });
 
 const streamHandler = async (c: any) => {
