@@ -62,6 +62,32 @@ Resposta de sucesso:
 }
 ```
 
+## Importar anexos que já existem na bridge
+
+O repositório inclui `bridge/import_existing_parts.py`. Copie esse arquivo para a pasta da bridge que contém `bridge.db` e execute primeiro em modo de simulação:
+
+```powershell
+python import_existing_parts.py --db .\\bridge.db --playlist-dir .\\data\\library --worker-url https://SEU-WORKER --secret SEU_SECRET
+```
+
+Se o catálogo tiver um único filme/episódio com o mesmo título e tipo, o script associa automaticamente. Se houver duplicidade ou o título não corresponder exatamente, crie um JSON de mapeamento manual:
+
+```json
+{
+  "e173bc17a27a": "movie_ID_INTERNO_FILMESTOAT",
+  "0e0ac5bc30b2": "movie_OUTRO_ID",
+  "39916ae760f6": "movie_TERCEIRO_ID"
+}
+```
+
+Execute a simulação com `--mapping bridge_item_map.json`. Confira os três IDs e as quantidades de segmentos antes de gravar. Só então acrescente `--apply`:
+
+```powershell
+python import_existing_parts.py --db .\\bridge.db --playlist-dir .\\data\\library --worker-url https://SEU-WORKER --secret SEU_SECRET --mapping bridge_item_map.json --apply
+```
+
+O script lê `parts` em ordem de `part_no`, reutiliza os `attachment_id` já existentes e não envia arquivos ao Stoat. O endpoint privado `GET /internal/stoat/catalog?q=...` é usado para localizar itens por título; ambiguidades são ignoradas em vez de associar ao item errado.
+
 ## Reprodução
 
 Depois do registro, o PlaybackInfo do item anuncia uma fonte HLS em `/Videos/{itemId}/master.m3u8`. O Worker valida a sessão e gera a playlist com URLs dos anexos no CDN do Stoat. O player busca os segmentos diretamente no CDN.
