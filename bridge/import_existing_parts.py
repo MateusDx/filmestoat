@@ -21,6 +21,7 @@ from dotenv import load_dotenv
 
 # Permite executar o importador diretamente na pasta da bridge usando o mesmo .env.
 load_dotenv(Path(__file__).resolve().parent / ".env")
+load_dotenv()  # fallback para .env na pasta de trabalho da bridge
 
 
 def norm(value: str) -> str:
