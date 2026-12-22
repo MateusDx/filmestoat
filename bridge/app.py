@@ -206,11 +206,14 @@ def process_media(media_id, src, title, kind):
                 if f.is_file(): f.unlink()
             playlist = folder/"index.m3u8"
             cmd = [ff, "-y", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
-                   "-c:v", "libx264", "-preset", "veryfast", "-b:v", f"{video_k}k",
+                   "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "main",
+                   "-level:v", "4.1", "-pix_fmt", "yuv420p", "-b:v", f"{video_k}k",
                    "-maxrate", f"{video_k}k", "-bufsize", f"{video_k*2}k",
-                   "-c:a", "aac", "-b:a", "128k", "-ac", "2",
+                   "-sc_threshold", "0",
+                   "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
                    "-force_key_frames", "expr:gte(t,n_forced*20)",
                    "-f", "hls", "-hls_time", "20", "-hls_playlist_type", "vod",
+                   "-hls_flags", "independent_segments",
                    "-hls_segment_filename", str(folder/"part_%05d.ts"), str(playlist)]
             run = subprocess.run(cmd, capture_output=True, text=True)
             if run.returncode != 0: raise RuntimeError(run.stderr[-1500:])
