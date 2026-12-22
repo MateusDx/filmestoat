@@ -189,6 +189,7 @@ def main() -> int:
         payload = {
             "itemId": item_id,
             "durationSeconds": total_duration if total_duration > 0 else sum(durations),
+            "sizeBytes": sum(int(part["size"] or 0) for part in parts),
             "segments": segments,
         }
         if create_missing:
