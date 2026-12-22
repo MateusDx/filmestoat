@@ -23,6 +23,8 @@ STOAT_FILES = os.getenv("STOAT_FILES", "https://cdn.stoatusercontent.com").rstri
 TOKEN = os.getenv("STOAT_BOT_TOKEN", "")
 CHANNEL = os.getenv("STOAT_CHANNEL_ID", "")
 PUBLIC_BASE = os.getenv("PUBLIC_BASE_URL", "http://127.0.0.1:5000").rstrip("/")
+FILMESTOAT_URL = os.getenv("FILMESTOAT_URL", "").rstrip("/")
+FILMESTOAT_INGEST_SECRET = os.getenv("FILMESTOAT_INGEST_SECRET", "")
 UPLOAD_LOCK = threading.Lock()
 
 def db():
@@ -64,6 +66,99 @@ def stoat_message(content, attachment_ids=None):
                       json=payload, timeout=60)
     if not r.ok: raise RuntimeError(f"Falha ao publicar mensagem ({r.status_code}): {r.text[:400]}")
     return r.json() if r.content else {}
+
+def register_with_filmestoat(title, kind, media_id, duration, parts, playlist):
+    """Register already-uploaded Stoat attachment IDs in Filmestoat; never uploads media again."""
+    if not FILMESTOAT_URL or not FILMESTOAT_INGEST_SECRET:
+        return None
+
+    expected_type = "Movie" if kind.strip().casefold() in ("filme", "movie", "movies") else "Episode"
+    headers = {"Authorization": f"Bearer {FILMESTOAT_INGEST_SECRET}"}
+    catalog = requests.get(
+        f"{FILMESTOAT_URL}/internal/stoat/catalog",
+        params={"q": title, "limit": 100},
+        headers=headers,
+        timeout=30,
+    )
+    catalog.raise_for_status()
+    items = catalog.json().get("Items", [])
+    exact = [
+        item for item in items
+        if str(item.get("Name", "")).strip().casefold() == title.strip().casefold()
+        and item.get("Type") == expected_type
+    ]
+    if len(exact) > 1:
+        raise RuntimeError(
+            f"Filmestoat encontrou {len(exact)} itens com o mesmo título '{title}'. "
+            "Use o importador com mapeamento explícito para evitar associação errada."
+        )
+
+    if exact:
+        item_id = str(exact[0]["Id"])
+        create_missing = False
+    elif expected_type == "Movie":
+        item_id = f"stoat_movie_{media_id}"
+        create_missing = True
+    else:
+        raise RuntimeError(
+            f"Episódio '{title}' não encontrado no catálogo Filmestoat. "
+            "Para séries, associe o episódio existente ou use o importador com mapeamento de série."
+        )
+
+    duration_values = []
+    for line in playlist.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("#EXTINF:"):
+            try:
+                duration_values.append(float(line.split(":", 1)[1].split(",", 1)[0]))
+            except ValueError:
+                raise RuntimeError("Playlist HLS contém duração de segmento inválida.")
+    if len(duration_values) != len(parts):
+        raise RuntimeError(
+            f"Playlist tem {len(duration_values)} durações, mas foram enviados {len(parts)} segmentos."
+        )
+
+    segments = []
+    for part, part_duration in zip(parts, duration_values):
+        with db() as conn:
+            row = conn.execute(
+                "SELECT attachment_id, filename, size FROM parts WHERE media_id=? AND part_no=?",
+                (media_id, len(segments) + 1),
+            ).fetchone()
+        if not row or not row["attachment_id"]:
+            raise RuntimeError(f"Segmento {len(segments) + 1} sem ID de anexo salvo na bridge.")
+        segments.append({
+            "attachmentId": row["attachment_id"],
+            "duration": part_duration,
+            "filename": row["filename"] or part.name,
+            "size": int(row["size"] or 0),
+        })
+
+    payload = {
+        "itemId": item_id,
+        "durationSeconds": duration if duration > 0 else sum(duration_values),
+        "sizeBytes": sum(segment["size"] for segment in segments),
+        "segments": segments,
+    }
+    if create_missing:
+        payload.update({
+            "createIfMissing": True,
+            "mediaId": media_id,
+            "title": title,
+            "kind": "Filme",
+        })
+
+    response = requests.post(
+        f"{FILMESTOAT_URL}/internal/stoat/ingest",
+        headers={**headers, "Content-Type": "application/json"},
+        json=payload,
+        timeout=120,
+    )
+    if not response.ok:
+        raise RuntimeError(
+            f"Filmestoat recusou o manifesto (HTTP {response.status_code}): {response.text[:500]}"
+        )
+    return response.json()
+
 
 def ffmpeg_path():
     p = shutil.which("ffmpeg")
@@ -130,7 +225,20 @@ def process_media(media_id, src, title, kind):
             lines += [f"#EXTINF:{dur:.3f},", f"{PUBLIC_BASE}/segment/{media_id}/{idx}"]
         lines.append("#EXT-X-ENDLIST")
         (LIBRARY/f"{media_id}.m3u8").write_text("\n".join(lines)+"\n", encoding="utf-8")
-        with db() as c: c.execute("UPDATE media SET status='concluido' WHERE id=?", (media_id,))
+        # Registra os IDs já enviados no Worker. Se não houver configuração, mantém o modo bridge antigo.
+        try:
+            result = register_with_filmestoat(title, kind, media_id, duration, parts, playlist)
+            if result:
+                with db() as c:
+                    c.execute("UPDATE media SET status='concluido', error=? WHERE id=?",
+                              (f"Filmestoat: {result.get('playbackSource', 'registrado')} ({result.get('segmentCount', len(parts))} segmentos)", media_id))
+            else:
+                with db() as c: c.execute("UPDATE media SET status='concluido' WHERE id=?", (media_id,))
+        except Exception as sync_error:
+            # Upload Stoat já foi concluído; não repetir upload. Guardamos erro de registro para correção posterior.
+            with db() as c:
+                c.execute("UPDATE media SET status='stoat_enviado_sem_registro', error=? WHERE id=?",
+                          (str(sync_error), media_id))
     except Exception as e:
         with db() as c: c.execute("UPDATE media SET status='erro', error=? WHERE id=?", (str(e),media_id))
 
