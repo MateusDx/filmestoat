@@ -34,7 +34,7 @@ Corpo:
   "sizeBytes": 734003200,
   "mediaInfo": { "format": { "duration": "5421.25" }, "streams": [] },
   "segments": [
-    { "attachmentId": "STOAT_ATTACHMENT_ID_1", "duration": 20.0 },
+    { "attachmentId": "STOAT_ATTACHMENT_ID_1", "duration": 20.0, "filename": "part000.ts", "size": 123456 },
     { "attachmentId": "STOAT_ATTACHMENT_ID_2", "duration": 20.0 },
     { "attachmentId": "STOAT_ATTACHMENT_ID_3", "duration": 18.4 }
   ]
