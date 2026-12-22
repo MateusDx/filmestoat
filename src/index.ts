@@ -2357,7 +2357,12 @@ const handleUserViews = async (c: any) => {
   if (enabledFolders) {
     results = results.filter((row: any) => enabledFolders!.includes(row.Id) || (row.Uuid && enabledFolders!.includes(row.Uuid)));
   }
+  const countResult = await c.env.DB.prepare(
+    "SELECT LibraryId, COUNT(CASE WHEN Type IN ('Movie', 'Series', 'Audio') THEN 1 END) AS ChildCount, COUNT(*) AS RecursiveItemCount FROM Items GROUP BY LibraryId"
+  ).all();
+  const countByLibrary = new Map((countResult.results || []).map((r: any) => [r.LibraryId, r]));
   const items = results.map((row: any) => {
+    const counts: any = countByLibrary.get(row.Id) || {};
     const uuid = row.Uuid || toValidUuid(row.Id);
     return {
       Name: row.Name,
@@ -2371,8 +2376,8 @@ const handleUserViews = async (c: any) => {
       PrimaryImageItemId: uuid,
       BackdropImageTags: row.PrimaryImageFileId ? [getImageTag(row.PrimaryImageFileId) || "cached"] : undefined,
       UserData: { Played: false, PlayCount: 0, IsFavorite: false, PlaybackPositionTicks: 0 },
-      ChildCount: 0,
-      RecursiveItemCount: 0,
+      ChildCount: Number(counts.ChildCount || 0),
+      RecursiveItemCount: Number(counts.RecursiveItemCount || 0),
       DateCreated: "2023-01-01T00:00:00Z",
       PrimaryImageAspectRatio: 1.7777777777777777,
     };
@@ -2402,7 +2407,12 @@ const handleUserViewsGeneral = async (c: any) => {
   if (enabledFolders) {
     results = results.filter((row: any) => enabledFolders!.includes(row.Id) || (row.Uuid && enabledFolders!.includes(row.Uuid)));
   }
+  const countResult = await c.env.DB.prepare(
+    "SELECT LibraryId, COUNT(CASE WHEN Type IN ('Movie', 'Series', 'Audio') THEN 1 END) AS ChildCount, COUNT(*) AS RecursiveItemCount FROM Items GROUP BY LibraryId"
+  ).all();
+  const countByLibrary = new Map((countResult.results || []).map((r: any) => [r.LibraryId, r]));
   const items = results.map((row: any) => {
+    const counts: any = countByLibrary.get(row.Id) || {};
     const uuid = row.Uuid || toValidUuid(row.Id);
     return {
       Name: row.Name,
@@ -2416,8 +2426,8 @@ const handleUserViewsGeneral = async (c: any) => {
       PrimaryImageItemId: uuid,
       BackdropImageTags: row.PrimaryImageFileId ? [getImageTag(row.PrimaryImageFileId) || "cached"] : undefined,
       UserData: { Played: false, PlayCount: 0, IsFavorite: false, PlaybackPositionTicks: 0 },
-      ChildCount: 0,
-      RecursiveItemCount: 0,
+      ChildCount: Number(counts.ChildCount || 0),
+      RecursiveItemCount: Number(counts.RecursiveItemCount || 0),
       DateCreated: "2023-01-01T00:00:00Z",
       PrimaryImageAspectRatio: 1.7777777777777777,
     };
