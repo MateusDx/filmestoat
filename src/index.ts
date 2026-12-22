@@ -36,6 +36,7 @@ type Bindings = {
   TMDB_API_KEY: string;
   GDRIVE_MEDIA_FOLDER_ID?: string;
   ADMIN_PASSWORD?: string;
+  INITIAL_ADMIN_PASSWORD?: string;
   SERVER_ID?: string;
   JELLYFIN_WEB_URL?: string;
   /** Segredo compartilhado com a bridge para registrar manifestos HLS do Stoat. */
@@ -296,32 +297,43 @@ async function ensureSchema(db: D1Database, env?: any) {
       }
     }
 
-    // Admin inicial: nunca usar senha pública/padrão. A senha é definida por secret.
-    // Configure INITIAL_ADMIN_PASSWORD (mínimo 16 caracteres) antes do primeiro acesso.
-    const user: any = await db.prepare("SELECT Id, Password FROM Users WHERE Name = 'admin' OR Id = ? LIMIT 1").bind(DEFAULT_ADMIN_ID).first();
-    const initialAdminPassword = String(env?.INITIAL_ADMIN_PASSWORD || "");
-    if (!user && initialAdminPassword.length >= 16) {
-      const hashed = await hashPassword(initialAdminPassword, parseInt(env?.PASSWORD_HASH_ITERATIONS || "", 10) || undefined);
-      await db.prepare("INSERT INTO Users (Id, Name, Password) VALUES (?, ?, ?)")
-        .bind(DEFAULT_ADMIN_ID, "admin", hashed)
-        .run();
-      console.warn("[setup] Administrador inicial criado usando INITIAL_ADMIN_PASSWORD.");
-    } else if (!user) {
-      console.warn("[setup] Admin não criado: configure o secret INITIAL_ADMIN_PASSWORD (mínimo 16 caracteres) e reinicie/publice o Worker.");
-    } else if (!user.Password && initialAdminPassword.length >= 16) {
-      const hashed = await hashPassword(initialAdminPassword, parseInt(env?.PASSWORD_HASH_ITERATIONS || "", 10) || undefined);
-      await db.prepare("UPDATE Users SET Password = ? WHERE Id = ?").bind(hashed, user.Id).run();
-      console.warn("[setup] Senha inicial definida para a conta admin sem senha.");
-    }
     schemaReady = true;
   } catch (e) {
     console.error("ensureSchema error:", e);
   }
 }
 
+// O bootstrap do administrador é independente do schema: se o secret for
+// cadastrado depois da primeira requisição, ele ainda será aplicado neste isolate.
+let adminBootstrapDone = false;
+async function ensureInitialAdmin(db: D1Database, env?: any) {
+  const password = String(env?.INITIAL_ADMIN_PASSWORD || "");
+  if (adminBootstrapDone || password.length < 16) return;
+  try {
+    const user: any = await db.prepare(
+      "SELECT Id, Password FROM Users WHERE Name = 'admin' COLLATE NOCASE OR Id = ? LIMIT 1"
+    ).bind(DEFAULT_ADMIN_ID).first();
+    const hashed = await hashPassword(password, parseInt(env?.PASSWORD_HASH_ITERATIONS || "", 10) || undefined);
+    if (!user) {
+      await db.prepare("INSERT OR IGNORE INTO Users (Id, Name, Password) VALUES (?, 'admin', ?)")
+        .bind(DEFAULT_ADMIN_ID, hashed).run();
+      console.warn("[setup] Bootstrap do administrador inicial verificado.");
+    } else if (!user.Password) {
+      await db.prepare("UPDATE Users SET Password = ? WHERE Id = ? AND (Password IS NULL OR Password = '')")
+        .bind(hashed, user.Id).run();
+      console.warn("[setup] Senha inicial definida para a conta admin sem senha.");
+    }
+    // Nunca substitui uma senha já configurada. Evita consultar o D1 a cada request.
+    adminBootstrapDone = true;
+  } catch (e) {
+    console.error("[setup] Falha ao verificar o bootstrap do administrador:", e);
+  }
+}
+
 app.use("*", async (c, next) => {
-  if (c.env?.DB && !schemaReady) {
-    await ensureSchema(c.env.DB, c.env);
+  if (c.env?.DB) {
+    if (!schemaReady) await ensureSchema(c.env.DB, c.env);
+    if (schemaReady) await ensureInitialAdmin(c.env.DB, c.env);
   }
   await next();
 });
