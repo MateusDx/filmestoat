@@ -266,6 +266,7 @@ async function ensureSchema(db: D1Database, env?: any) {
       "CREATE INDEX IF NOT EXISTS idx_items_uuid ON Items(Uuid)",
       "CREATE INDEX IF NOT EXISTS idx_stoatparts_item ON StoatParts(ItemId)",
       "ALTER TABLE Libraries ADD COLUMN Uuid TEXT",
+      "ALTER TABLE Libraries ADD COLUMN PrimaryImageFileId TEXT",
       "ALTER TABLE Libraries ADD COLUMN BackdropImageFileId TEXT",
       "CREATE INDEX IF NOT EXISTS idx_libraries_uuid ON Libraries(Uuid)",
       "ALTER TABLE Users ADD COLUMN Policy TEXT",
