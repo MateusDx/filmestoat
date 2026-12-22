@@ -4034,8 +4034,9 @@ const itemsHandler = async (c: any) => {
       const placeholders = excludeItemTypes.map(() => "?").join(",");
       sql += ` AND Type NOT IN (${placeholders})`;
       bindParams.push(...excludeItemTypes);
-    } else if (realParentId.startsWith("view_")) {
-      // Library root: only show Movie, Series, Audio (never loose Season or Episode)
+    } else if (parentLib || realParentId.startsWith("view_")) {
+      // Library root (including Stoat virtual libraries): only show top-level
+      // Movie, Series and Audio. Seasons and episodes appear inside their series.
       sql += " AND Type IN ('Movie', 'Series', 'Audio')";
     }
     
