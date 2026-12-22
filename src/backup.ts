@@ -50,7 +50,7 @@ export async function createDatabaseBackup(env: any): Promise<any> {
 
   let userItemData: any[] = [];
   try {
-    const { results } = await env.DB.prepare("SELECT * FROM UserItemData").all();
+    const { results } = await env.DB.prepare("SELECT * FROM UserData").all();
     userItemData = results;
   } catch (e) {}
 
@@ -69,7 +69,7 @@ export async function createDatabaseBackup(env: any): Promise<any> {
       Config: config,
       PlaybackProgress: progress,
       Users: users,
-      UserItemData: userItemData,
+      UserData: userItemData,
     },
   };
 
@@ -277,13 +277,14 @@ export async function restoreDatabaseBackup(env: any, fileId: string): Promise<a
     }
   }
 
-  if (Array.isArray(t.UserItemData)) {
-    for (const d of t.UserItemData) {
+  const restoredUserData = Array.isArray(t.UserData) ? t.UserData : (Array.isArray(t.UserItemData) ? t.UserItemData : []);
+  if (restoredUserData.length) {
+    for (const d of restoredUserData) {
       if (!d || !d.UserId || !d.ItemId) continue;
       stmts.push(db.prepare(`
-        INSERT OR REPLACE INTO UserItemData (UserId, ItemId, PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `).bind(d.UserId, d.ItemId, d.PlaybackPositionTicks ?? 0, d.Played ?? 0, d.IsFavorite ?? 0, d.LastPlayedDate ?? null));
+        INSERT OR REPLACE INTO UserData (UserId, ItemId, PlaybackPositionTicks, PlayCount, Played, IsFavorite, LastPlayedDate)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).bind(d.UserId, d.ItemId, d.PlaybackPositionTicks ?? 0, d.PlayCount ?? (d.Played ? 1 : 0), d.Played ?? 0, d.IsFavorite ?? 0, d.LastPlayedDate ?? null));
     }
   }
 
@@ -304,7 +305,7 @@ export async function restoreDatabaseBackup(env: any, fileId: string): Promise<a
       items: backupData.tables.Items?.length || 0,
       config: backupData.tables.Config?.length || 0,
       users: restoredUsers,
-      userItemData: backupData.tables.UserItemData?.length || 0,
+      userData: restoredUserData.length,
     },
   };
 }
