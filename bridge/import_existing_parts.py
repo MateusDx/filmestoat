@@ -102,8 +102,9 @@ def main() -> int:
 
     if not args.worker_url or not args.secret:
         parser.error("Informe --worker-url e --secret ou defina FILMESTOAT_URL e FILMESTOAT_INGEST_SECRET.")
-    data_dir = Path(os.getenv("DATA_DIR", "data"))
-    if not data_dir.exists() and Path("bridge/data").exists():
+    configured_data_dir = os.getenv("DATA_DIR")
+    data_dir = Path(configured_data_dir) if configured_data_dir else Path("data")
+    if not configured_data_dir and not (data_dir / "bridge.db").is_file() and (Path("bridge/data") / "bridge.db").is_file():
         data_dir = Path("bridge/data")
     db_path = Path(args.db) if args.db else data_dir / "bridge.db"
     if not db_path.is_file():
