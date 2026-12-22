@@ -5056,7 +5056,7 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
      }
      if (["filme", "movie", "movies"].includes(kind)) {
        const libraryId = "stoat_library_filmes";
-       rawItemId = "stoat_movie_" + mediaId;
+       rawItemId = rawItemId || ("stoat_movie_" + mediaId);
        await c.env.DB.prepare(
          "INSERT OR IGNORE INTO Libraries (Id, Name, FolderId, CollectionType, Uuid) VALUES (?, 'Filme', 'stoat://filmes', 'movies', ?)"
        ).bind(libraryId, toValidUuid(libraryId)).run();
@@ -5064,8 +5064,35 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
          "INSERT OR IGNORE INTO Items (Id, LibraryId, Type, Name, Uuid) VALUES (?, ?, 'Movie', ?, ?)"
        ).bind(rawItemId, libraryId, title, toValidUuid(rawItemId)).run();
        item = await resolveItem(c.env.DB, rawItemId);
+     } else if (["série", "serie", "series", "episode", "episódio", "episodio"].includes(kind)) {
+       const seriesTitle = String(body.seriesTitle || "").trim();
+       const episodeTitle = String(body.episodeTitle || title).trim();
+       const seasonNumber = Number(body.seasonNumber ?? 1);
+       const episodeNumber = Number(body.episodeNumber);
+       if (!seriesTitle || seriesTitle.length > 300 || !Number.isInteger(seasonNumber) || seasonNumber < 1 || seasonNumber > 999 || !Number.isInteger(episodeNumber) || episodeNumber < 1 || episodeNumber > 999) {
+         return c.json({ error: "Para criar episódio, informe seriesTitle, seasonNumber e episodeNumber válidos." }, 422);
+       }
+       const libraryId = "stoat_library_series";
+       const seriesId = "stoat_series_" + toValidUuid("stoat_series:" + seriesTitle);
+       const seasonId = "stoat_season_" + toValidUuid(seriesId + ":" + seasonNumber);
+       rawItemId = rawItemId || ("stoat_episode_" + mediaId);
+       await c.env.DB.prepare(
+         "INSERT OR IGNORE INTO Libraries (Id, Name, FolderId, CollectionType, Uuid) VALUES (?, 'Série', 'stoat://series', 'tvshows', ?)"
+       ).bind(libraryId, toValidUuid(libraryId)).run();
+       await c.env.DB.batch([
+         c.env.DB.prepare(
+           "INSERT OR IGNORE INTO Items (Id, LibraryId, Type, Name, Uuid) VALUES (?, ?, 'Series', ?, ?)"
+         ).bind(seriesId, libraryId, seriesTitle, toValidUuid(seriesId)),
+         c.env.DB.prepare(
+           "INSERT OR IGNORE INTO Items (Id, ParentId, LibraryId, Type, Name, IndexNumber, Uuid) VALUES (?, ?, ?, 'Season', ?, ?, ?)"
+         ).bind(seasonId, seriesId, libraryId, "Temporada " + seasonNumber, seasonNumber, toValidUuid(seasonId)),
+         c.env.DB.prepare(
+           "INSERT OR IGNORE INTO Items (Id, ParentId, LibraryId, Type, Name, IndexNumber, ParentIndexNumber, Uuid) VALUES (?, ?, ?, 'Episode', ?, ?, ?, ?)"
+         ).bind(rawItemId, seasonId, libraryId, episodeTitle, episodeNumber, seasonNumber, toValidUuid(rawItemId)),
+       ]);
+       item = await resolveItem(c.env.DB, rawItemId);
      } else {
-       return c.json({ error: "Criação automática está habilitada apenas para filmes. Para séries, associe um Episode existente." }, 422);
+       return c.json({ error: "Tipo inválido para criação automática. Use Filme ou Série." }, 422);
      }
    }
    if (!item || !["Movie", "Episode"].includes(String(item.Type))) {
