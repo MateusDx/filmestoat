@@ -3232,7 +3232,9 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
     Formats: [],
     Bitrate: parsed.Bitrate,
     RequiredHttpHeaders: {},
-    TranscodingSubProtocol: "http",
+    // Jellyfin Web só ativa o HLS.js quando identifica explicitamente o protocolo HLS.
+    // "http" fazia o navegador tratar a playlist .m3u8 como vídeo direto e ignorar o vídeo.
+    TranscodingSubProtocol: hasStoatHls ? "hls" : "http",
     DefaultAudioStreamIndex: defaultAudioIdx,
     DefaultSubtitleStreamIndex: -1,
     HasSegments: hasStoatHls,
