@@ -5138,6 +5138,16 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
      return c.json({ error: "Filme ou episódio não encontrado. Sincronize a biblioteca ou habilite createIfMissing para um filme." }, 404);
    }
 
+   // Defesa no próprio endpoint: mesmo com itemId informado manualmente,
+   // nunca associe segmentos Stoat a um item de biblioteca Google Drive.
+   const itemLibrary: any = item.LibraryId
+     ? await resolveLibrary(c.env.DB, String(item.LibraryId))
+     : null;
+   const itemLibraryFolderId = String(itemLibrary?.FolderId || "");
+   if (!itemLibrary || !(itemLibraryFolderId.startsWith("stoat://") || itemLibraryFolderId.startsWith("stoat_"))) {
+     return c.json({ error: "O item informado não pertence a uma biblioteca Stoat." }, 409);
+   }
+
    const duration = Number(body.durationSeconds ?? body.DurationSeconds ?? totalDuration);
    const rawSizeBytes = Number(body.sizeBytes ?? body.SizeBytes ?? 0);
    const sizeBytes = Number.isFinite(rawSizeBytes) ? Math.max(0, rawSizeBytes) : 0;
