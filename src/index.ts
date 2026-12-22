@@ -3195,8 +3195,11 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
   // Como no Jellyfin, a URL leva o token (players como Chromecast/ExoPlayer não mandam cabeçalho).
   const keyParam = apiKey ? `api_key=${encodeURIComponent(apiKey)}` : "";
   const hasStoatHls = isVideo && Number(row.StoatPartCount || 0) > 0;
+  // Stoat HLS deve ser anunciado como uma URL de transcodificação HLS,
+  // não como DirectPlay. O Jellyfin Web usa TranscodingUrl para inicializar
+  // o HLS.js; marcar DirectPlay=true faz o cliente seguir outro fluxo.
   const directUrl = hasStoatHls
-    ? `/Videos/${mediaId}/main.m3u8?mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`
+    ? `/Videos/${mediaId}/master.m3u8?mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`
     : isAudio
       ? `/Audio/${mediaId}/stream.${container}?Static=true&mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`
       : `/Videos/${mediaId}/stream.${container}?Static=true&mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`;
@@ -3217,9 +3220,9 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
     IgnoreIndex: false,
     GenPtsInput: false,
     // Sem servidor não há transcodificação: o arquivo é entregue como está.
-    SupportsTranscoding: false,
-    SupportsDirectStream: true,
-    SupportsDirectPlay: true,
+    SupportsTranscoding: hasStoatHls,
+    SupportsDirectStream: !hasStoatHls,
+    SupportsDirectPlay: !hasStoatHls,
     IsInfiniteStream: false,
     UseMostCompatibleTranscodingProfile: false,
     RequiresOpening: false,
@@ -3235,6 +3238,8 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
     // Jellyfin Web só ativa o HLS.js quando identifica explicitamente o protocolo HLS.
     // "http" fazia o navegador tratar a playlist .m3u8 como vídeo direto e ignorar o vídeo.
     TranscodingSubProtocol: hasStoatHls ? "hls" : "http",
+    TranscodingUrl: hasStoatHls ? directUrl : undefined,
+    TranscodingContainer: hasStoatHls ? "ts" : undefined,
     DefaultAudioStreamIndex: defaultAudioIdx,
     DefaultSubtitleStreamIndex: -1,
     HasSegments: hasStoatHls,
