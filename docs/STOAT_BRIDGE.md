@@ -70,7 +70,7 @@ O repositório inclui `bridge/import_existing_parts.py`. Copie esse arquivo para
 python import_existing_parts.py --db .\\data\\bridge.db --playlist-dir .\\data\\library --worker-url https://SEU-WORKER --secret SEU_SECRET
 ```
 
-Se o catálogo tiver um único filme/episódio com o mesmo título e tipo, o script associa automaticamente. Se não houver filme correspondente, ele cria um item separado na biblioteca virtual Filme. Para séries, ou quando houver duplicidade de título, crie um JSON de mapeamento manual:
+Filmes com correspondência exata única podem ser associados automaticamente; se não houver filme correspondente, o script cria um item separado na biblioteca virtual Filme. **Séries sempre exigem mapeamento explícito**: nomes de episódios como “Piloto” ou “Finale” podem se repetir em séries diferentes, então o script nunca associa episódios apenas pelo título. Informe o `Items.Id` existente ou os dados completos da série, temporada e episódio:
 
 ```json
 {
@@ -91,7 +91,7 @@ Execute a simulação com `--mapping bridge_item_map.json`. Confira os três IDs
 python import_existing_parts.py --db .\\bridge.db --playlist-dir .\\data\\library --worker-url https://SEU-WORKER --secret SEU_SECRET --mapping bridge_item_map.json --apply
 ```
 
-O script lê `parts` em ordem de `part_no`, reutiliza os `attachment_id` já existentes e não envia arquivos ao Stoat. O endpoint privado GET /internal/stoat/catalog?q=... é usado para localizar itens por título; ambiguidades são ignoradas em vez de associar ao item errado. O mapeamento de série cria a hierarquia Série → Temporada → Episódio na biblioteca Série. Bibliotecas Stoat usam pastas virtuais e são ignoradas pelo sincronizador do Google Drive.
+O script lê `parts` em ordem de `part_no`, reutiliza os `attachment_id` já existentes e não envia arquivos ao Stoat. O endpoint privado GET /internal/stoat/catalog?q=... é usado apenas para localizar filmes; séries exigem mapeamento explícito e nunca são associadas automaticamente pelo título do episódio. O mapeamento de série cria a hierarquia Série → Temporada → Episódio na biblioteca Série. Bibliotecas Stoat usam pastas virtuais e são ignoradas pelo sincronizador do Google Drive.
 
 ## Reprodução
 
