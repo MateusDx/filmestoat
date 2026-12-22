@@ -5295,14 +5295,40 @@ const streamHandler = async (c: any) => {
       const { results: parts } = await c.env.DB.prepare(
         "SELECT AttachmentId AS attachmentId, Duration AS duration FROM StoatParts WHERE ItemId = ? ORDER BY PartNo ASC"
       ).bind(item.Id).all();
-      let playlist: string;
-      try { playlist = buildStoatPlaylist(parts || [], "segments", extractAuth(c.req.raw).token || ""); } catch (e: any) { return c.text(e.message || "Manifesto Stoat inválido", 500); }
+      const authToken = extractAuth(c.req.raw).token || "";
       const headers = new Headers({
         "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
         "Cache-Control": "private, no-store",
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Headers": "Authorization, Range, Content-Type",
       });
+
+      // Jellyfin Web espera que master.m3u8 seja um manifesto mestre
+      // (#EXT-X-STREAM-INF) e que main.m3u8 contenha os segmentos TS.
+      if (/\/master\.m3u8$/i.test(path)) {
+        const playlistItemId = item.Uuid || toValidUuid(item.Id);
+        const params = new URLSearchParams();
+        params.set("mediaSourceId", mediaSourceId || playlistItemId);
+        if (authToken) params.set("api_key", authToken);
+        const mediaPlaylistUrl = `/Videos/${encodeURIComponent(playlistItemId)}/main.m3u8?${params.toString()}`;
+        const bitrate = Math.max(1000000, Number(parseMediaInfo(item).Bitrate) || 5000000);
+        const masterPlaylist = [
+          "#EXTM3U",
+          "#EXT-X-VERSION:3",
+          `#EXT-X-STREAM-INF:BANDWIDTH=${bitrate},AVERAGE-BANDWIDTH=${bitrate}`,
+          mediaPlaylistUrl,
+          "",
+        ].join("\n");
+        if (c.req.method === "HEAD") return new Response(null, { status: 200, headers });
+        return new Response(masterPlaylist, { status: 200, headers });
+      }
+
+      let playlist: string;
+      try {
+        playlist = buildStoatPlaylist(parts || [], "segments", authToken);
+      } catch (e: any) {
+        return c.text(e.message || "Manifesto Stoat inválido", 500);
+      }
       if (c.req.method === "HEAD") return new Response(null, { status: 200, headers });
       return new Response(playlist, { status: 200, headers });
     }
