@@ -211,11 +211,18 @@ def main() -> int:
             skipped += 1
             continue
 
+        invalid_part = next(
+            (part for part in parts if not re.fullmatch(r"[A-Za-z0-9_-]+", str(part["attachment_id"] or "").strip())),
+            None,
+        )
+        if invalid_part:
+            print(f"[ERRO] {media_id} ({title}): part_no={invalid_part['part_no']} tem attachment_id ausente ou inválido.")
+            skipped += 1
+            continue
+
         segments = []
         for part, duration in zip(parts, durations):
             attachment_id = str(part["attachment_id"] or "").strip()
-            if not re.fullmatch(r"[A-Za-z0-9_-]+", attachment_id):
-                raise ValueError(f"{media_id}: part_no={part['part_no']} tem attachment_id ausente ou inválido.")
             segments.append({
                 "attachmentId": attachment_id,
                 "duration": duration,
