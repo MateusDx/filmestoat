@@ -70,13 +70,18 @@ O repositório inclui `bridge/import_existing_parts.py`. Copie esse arquivo para
 python import_existing_parts.py --db .\\data\\bridge.db --playlist-dir .\\data\\library --worker-url https://SEU-WORKER --secret SEU_SECRET
 ```
 
-Se o catálogo tiver um único filme/episódio com o mesmo título e tipo, o script associa automaticamente. Se houver duplicidade ou o título não corresponder exatamente, crie um JSON de mapeamento manual:
+Se o catálogo tiver um único filme/episódio com o mesmo título e tipo, o script associa automaticamente. Se não houver filme correspondente, ele cria um item separado na biblioteca virtual Filme. Para séries, ou quando houver duplicidade de título, crie um JSON de mapeamento manual:
 
 ```json
 {
   "e173bc17a27a": "movie_ID_INTERNO_FILMESTOAT",
-  "0e0ac5bc30b2": "movie_OUTRO_ID",
-  "39916ae760f6": "movie_TERCEIRO_ID"
+  "0e0ac5bc30b2": {
+    "seriesTitle": "Nome da Série",
+    "seasonNumber": 1,
+    "episodeNumber": 1,
+    "episodeTitle": "Nome do Episódio"
+  },
+  "39916ae760f6": "stoat_movie_39916ae760f6"
 }
 ```
 
@@ -86,7 +91,7 @@ Execute a simulação com `--mapping bridge_item_map.json`. Confira os três IDs
 python import_existing_parts.py --db .\\bridge.db --playlist-dir .\\data\\library --worker-url https://SEU-WORKER --secret SEU_SECRET --mapping bridge_item_map.json --apply
 ```
 
-O script lê `parts` em ordem de `part_no`, reutiliza os `attachment_id` já existentes e não envia arquivos ao Stoat. O endpoint privado `GET /internal/stoat/catalog?q=...` é usado para localizar itens por título; ambiguidades são ignoradas em vez de associar ao item errado.
+O script lê `parts` em ordem de `part_no`, reutiliza os `attachment_id` já existentes e não envia arquivos ao Stoat. O endpoint privado GET /internal/stoat/catalog?q=... é usado para localizar itens por título; ambiguidades são ignoradas em vez de associar ao item errado. O mapeamento de série cria a hierarquia Série → Temporada → Episódio na biblioteca Série. Bibliotecas Stoat usam pastas virtuais e são ignoradas pelo sincronizador do Google Drive.
 
 ## Reprodução
 
