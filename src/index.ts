@@ -5305,7 +5305,7 @@ const streamHandler = async (c: any) => {
 
       // Jellyfin Web espera que master.m3u8 seja um manifesto mestre
       // (#EXT-X-STREAM-INF) e que main.m3u8 contenha os segmentos TS.
-      if (/\\/master\\.m3u8$/i.test(path)) {
+      if (/\/master\.m3u8$/i.test(path)) {
         const playlistItemId = item.Uuid || toValidUuid(item.Id);
         const params = new URLSearchParams();
         params.set("mediaSourceId", mediaSourceId || playlistItemId);
@@ -5318,7 +5318,7 @@ const streamHandler = async (c: any) => {
           `#EXT-X-STREAM-INF:BANDWIDTH=${bitrate},AVERAGE-BANDWIDTH=${bitrate}`,
           mediaPlaylistUrl,
           "",
-        ].join("\\n");
+        ].join("\n");
         if (c.req.method === "HEAD") return new Response(null, { status: 200, headers });
         return new Response(masterPlaylist, { status: 200, headers });
       }
