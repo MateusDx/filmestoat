@@ -5,6 +5,7 @@ Este importador **não faz upload**. Ele apenas lê os IDs já salvos em `data/b
 ## Pré-requisitos
 
 - A bridge já concluiu o upload; status aceitos: `concluido` e `stoat_enviado_sem_registro`.
+- O Worker configurado em `FILMESTOAT_URL` precisa estar implantado com esta versão do Filmestoat; commits na branch, sozinhos, não atualizam o Worker.
 - O arquivo `.env` pode ficar na pasta do script (`bridge/.env`) ou na pasta de trabalho. Deve conter:
   - `FILMESTOAT_URL`: URL base do Worker.
   - `FILMESTOAT_INGEST_SECRET`: mesmo valor do secret `STOAT_INGEST_SECRET` cadastrado no Worker.
