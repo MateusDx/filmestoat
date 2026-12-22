@@ -3,7 +3,7 @@ import { cors } from "hono/cors";
 import { Cipher } from "@fyears/rclone-crypt";
 import { GoogleDrive } from "./gdrive";
 import { runSync } from "./sync";
-import { buildStoatPlaylist } from "./stoat";
+import { buildStoatPlaylist, getStoatAttachmentUrl } from "./stoat";
 import { cleanMediaTitle, cleanEpisodeTitle, searchTmdb, getTmdbDetails, getTvSeasonEpisodes, searchTmdbRemote, getTmdbImages } from "./tmdb";
 import { createDatabaseBackup, listDatabaseBackups, restoreDatabaseBackup } from "./backup";
 import { withPersistedVars } from "./config";
@@ -38,6 +38,8 @@ type Bindings = {
   ADMIN_PASSWORD?: string;
   SERVER_ID?: string;
   JELLYFIN_WEB_URL?: string;
+  /** Segredo compartilhado com a bridge para registrar manifestos HLS do Stoat. */
+  STOAT_INGEST_SECRET?: string;
   BRANDING_LOGO_FILE_ID?: string;
   PASSWORD_HASH_ITERATIONS?: string;
   DB: D1Database;
@@ -215,6 +217,9 @@ async function ensureSchema(db: D1Database, env?: any) {
         BackdropImageFileId TEXT,
         TmdbId TEXT,
         MediaInfo TEXT,
+        StoatSegments TEXT,
+        StoatDuration REAL,
+        PlaybackSource TEXT,
         DateCreated DATETIME DEFAULT CURRENT_TIMESTAMP
       )`),
       db.prepare(`CREATE TABLE IF NOT EXISTS PlaybackProgress (
@@ -250,6 +255,9 @@ async function ensureSchema(db: D1Database, env?: any) {
 
     const alters = [
       "ALTER TABLE Items ADD COLUMN Uuid TEXT",
+      "ALTER TABLE Items ADD COLUMN StoatSegments TEXT",
+      "ALTER TABLE Items ADD COLUMN StoatDuration REAL",
+      "ALTER TABLE Items ADD COLUMN PlaybackSource TEXT",
       "CREATE INDEX IF NOT EXISTS idx_items_uuid ON Items(Uuid)",
       "ALTER TABLE Libraries ADD COLUMN Uuid TEXT",
       "ALTER TABLE Libraries ADD COLUMN BackdropImageFileId TEXT",
@@ -329,6 +337,8 @@ export function classifyRoute(method: string, rawPath: string): Access {
   if (p === "/" || p === "/web" || p.startsWith("/web/")) return "anon";
   if (read && (p === "/oauth" || p === "/token" || p === "/generator")) return "anon";
   if (m === "POST" && p === "/api/oauth/exchange") return "anon";
+  // Endpoint de ingestão da bridge: autenticação própria por segredo compartilhado.
+  if (m === "POST" && p === "/internal/stoat/ingest") return "anon";
   if (p === "/system/ping") return "anon";
   if (read && (
     p === "/system/info/public" ||
@@ -2509,6 +2519,9 @@ const parseMediaInfo = (row: any) => {
   const isVideo = row.Type === "Movie" || row.Type === "Episode";
   const isAudio = row.Type === "Audio";
   let RunTimeTicks = isAudio ? 1800000000 : 30000000000;
+  if (!isAudio && Number(row?.StoatDuration) > 0) {
+    RunTimeTicks = Math.round(Number(row.StoatDuration) * 10000000);
+  }
   let Width = isAudio ? 0 : 1920;
   let Height = isAudio ? 0 : 1080;
   let MediaStreams: any[] = [];
@@ -3154,16 +3167,19 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
   const mediaId = requestedId || row.Uuid || toValidUuid(row.Id);
   // Como no Jellyfin, a URL leva o token (players como Chromecast/ExoPlayer não mandam cabeçalho).
   const keyParam = apiKey ? `api_key=${encodeURIComponent(apiKey)}` : "";
-  const directUrl = isAudio
-    ? `/Audio/${mediaId}/stream.${container}?Static=true&mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`
-    : `/Videos/${mediaId}/stream.${container}?Static=true&mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`;
+  const hasStoatHls = isVideo && !!row.StoatSegments;
+  const directUrl = hasStoatHls
+    ? `/Videos/${mediaId}/master.m3u8?mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`
+    : isAudio
+      ? `/Audio/${mediaId}/stream.${container}?Static=true&mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`
+      : `/Videos/${mediaId}/stream.${container}?Static=true&mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`;
 
   return {
-    Protocol: "File",
+    Protocol: hasStoatHls ? "Http" : "File",
     Id: mediaId,
     Path: `/media/${row.Name}`,
     Type: "Default",
-    Container: container,
+    Container: hasStoatHls ? "m3u8" : container,
     Size: row.Size || 100000000,
     Name: row.Name,
     IsRemote: false,
@@ -3182,7 +3198,7 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
     RequiresOpening: false,
     RequiresClosing: false,
     RequiresLooping: false,
-    SupportsProbing: true,
+    SupportsProbing: !hasStoatHls,
     VideoType: isVideo ? "VideoFile" : undefined,
     MediaStreams: parsed.MediaStreams,
     MediaAttachments: [],
@@ -3192,7 +3208,7 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
     TranscodingSubProtocol: "http",
     DefaultAudioStreamIndex: defaultAudioIdx,
     DefaultSubtitleStreamIndex: -1,
-    HasSegments: false,
+    HasSegments: hasStoatHls,
     DirectStreamUrl: directUrl,
   };
 }
@@ -4965,6 +4981,64 @@ app.all("/videos/:itemId/subtitles/:index/*", handleSubtitles);
 app.all("/Videos/:itemId/Subtitles*", handleSubtitles);
 app.all("/videos/:itemId/subtitles*", handleSubtitles);
 
+
+ // Ingestão segura do manifesto HLS publicado pela bridge local no Stoat.
+ // O segredo é independente da sessão Jellyfin e nunca é devolvido pela API.
+ app.post("/internal/stoat/ingest", async (c) => {
+   const configuredSecret = String(c.env.STOAT_INGEST_SECRET || "").trim();
+   const authorization = c.req.header("Authorization") || "";
+   const suppliedSecret = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+   if (!configuredSecret || !suppliedSecret || suppliedSecret !== configuredSecret) {
+     return c.json({ error: "Unauthorized" }, 401);
+   }
+
+   const body: any = await c.req.json().catch(() => null);
+   if (!body || typeof body !== "object") return c.json({ error: "JSON inválido" }, 400);
+   const rawItemId = String(body.itemId || body.ItemId || "").trim();
+   const rawSegments = body.segments || body.Segments;
+   if (!rawItemId || !Array.isArray(rawSegments) || rawSegments.length === 0 || rawSegments.length > 5000) {
+     return c.json({ error: "Informe itemId e uma lista válida de segmentos." }, 400);
+   }
+
+   const segments: Array<{ attachmentId: string; duration: number }> = [];
+   let totalDuration = 0;
+   try {
+     for (const entry of rawSegments) {
+       const attachmentId = String(entry?.attachmentId || entry?.AttachmentId || entry?.id || "").trim();
+       const duration = Number(entry?.duration ?? entry?.Duration);
+       getStoatAttachmentUrl(attachmentId);
+       if (!Number.isFinite(duration) || duration <= 0 || duration > 3600) throw new Error("Duração de segmento inválida.");
+       segments.push({ attachmentId, duration });
+       totalDuration += duration;
+     }
+   } catch (e: any) {
+     return c.json({ error: e.message || "Segmentos inválidos." }, 400);
+   }
+
+   const item = await resolveItem(c.env.DB, rawItemId);
+   if (!item || !["Movie", "Episode"].includes(String(item.Type))) {
+     return c.json({ error: "Filme ou episódio não encontrado. Sincronize a biblioteca antes do upload." }, 404);
+   }
+
+   const duration = Number(body.durationSeconds ?? body.DurationSeconds ?? totalDuration);
+   const size = Number(body.sizeBytes ?? body.SizeBytes ?? item.Size ?? 0);
+   if (!Number.isFinite(duration) || duration <= 0 || duration > 24 * 60 * 60) {
+     return c.json({ error: "Duração total inválida." }, 400);
+   }
+
+   await c.env.DB.prepare(
+     "UPDATE Items SET StoatSegments = ?, StoatDuration = ?, PlaybackSource = 'stoat', Size = CASE WHEN ? > 0 THEN ? ELSE Size END WHERE Id = ?"
+   ).bind(JSON.stringify(segments), duration, Number.isFinite(size) ? size : 0, Number.isFinite(size) ? size : 0, item.Id).run();
+
+   return c.json({
+     success: true,
+     itemId: item.Uuid || toValidUuid(item.Id),
+     segmentCount: segments.length,
+     durationSeconds: duration,
+     playbackSource: "stoat",
+   });
+ });
+
 const streamHandler = async (c: any) => {
   // Defesa extra: nunca entrega mídia sem sessão válida.
   if (!currentAuth(c)) return c.json({ error: "Unauthorized" }, 401);
@@ -4987,7 +5061,26 @@ const streamHandler = async (c: any) => {
     if (!item && mediaSourceId && mediaSourceId !== targetId) {
       item = await resolveItem(c.env.DB, mediaSourceId);
     }
-    if (!item || !item.FileId) {
+    if (!item) return c.text("Item not found", 404);
+
+    // Se o vídeo foi publicado no Stoat, o Worker entrega a playlist HLS;
+    // os segmentos são carregados diretamente do CDN do Stoat pelo player.
+    if (item.StoatSegments) {
+      let segments: any[];
+      try { segments = JSON.parse(item.StoatSegments); } catch { return c.text("Manifesto Stoat inválido", 500); }
+      let playlist: string;
+      try { playlist = buildStoatPlaylist(segments); } catch (e: any) { return c.text(e.message || "Manifesto Stoat inválido", 500); }
+      const headers = new Headers({
+        "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+        "Cache-Control": "private, no-store",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Headers": "Authorization, Range, Content-Type",
+      });
+      if (c.req.method === "HEAD") return new Response(null, { status: 200, headers });
+      return new Response(playlist, { status: 200, headers });
+    }
+
+    if (!item.FileId) {
       return c.text("Item not found", 404);
     }
 
