@@ -56,13 +56,13 @@ def read_durations(media_id: str, playlist_dir: Path, part_count: int, total_dur
     )
 
 
-def load_mapping(path: Path | None) -> dict[str, str]:
+def load_mapping(path: Path | None) -> dict[str, Any]:
     if not path:
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError("O arquivo de mapeamento deve ser um objeto JSON {media_id: Items.Id}.")
-    return {str(k): str(v) for k, v in data.items()}
+    return {str(k): v for k, v in data.items()}
 
 
 def find_item(worker_url: str, secret: str, title: str, expected_type: str) -> dict[str, Any] | None:
@@ -133,8 +133,15 @@ def main() -> int:
             skipped += 1
             continue
 
-        item_id = mapping.get(media_id)
-        create_missing = bool(item_id and item_id.startswith("stoat_movie_"))
+        map_value = mapping.get(media_id)
+        series_metadata: dict[str, Any] = {}
+        if isinstance(map_value, dict):
+            series_metadata = map_value
+            item_id = str(map_value.get("itemId") or f"stoat_episode_{media_id}")
+            create_missing = not bool(map_value.get("itemId"))
+        else:
+            item_id = str(map_value) if map_value else ""
+            create_missing = bool(item_id and item_id.startswith("stoat_movie_"))
         if not item_id:
             try:
                 match = find_item(args.worker_url, args.secret, title, expected_type)
@@ -149,7 +156,7 @@ def main() -> int:
                 item_id = f"stoat_movie_{media_id}"
                 create_missing = True
             else:
-                print(f"[SEM CORRESPONDÊNCIA] {media_id} ({title}): para séries, associe um Episode existente no JSON de mapeamento.")
+                print(f"[SEM CORRESPONDÊNCIA] {media_id} ({title}): adicione seriesTitle, seasonNumber e episodeNumber ao JSON de mapeamento.")
                 skipped += 1
                 continue
 
@@ -189,8 +196,10 @@ def main() -> int:
                 "createIfMissing": True,
                 "mediaId": media_id,
                 "title": title,
-                "kind": "Filme",
+                "kind": "Série" if expected_type == "Episode" else "Filme",
             })
+            if series_metadata:
+                payload.update(series_metadata)
         print(f"[{'ENVIANDO' if args.apply else 'SIMULAÇÃO'}] {media_id} | {title} | {expected_type} | Item={item_id} | {len(segments)} segmentos")
         if args.apply:
             response = requests.post(
