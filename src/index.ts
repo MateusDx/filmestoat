@@ -5025,10 +5025,10 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
 
    const body: any = await c.req.json().catch(() => null);
    if (!body || typeof body !== "object") return c.json({ error: "JSON inválido" }, 400);
-   const rawItemId = String(body.itemId || body.ItemId || "").trim();
+   let rawItemId = String(body.itemId || body.ItemId || "").trim();
    const rawSegments = body.segments || body.Segments;
-   if (!rawItemId || !Array.isArray(rawSegments) || rawSegments.length === 0 || rawSegments.length > 5000) {
-     return c.json({ error: "Informe itemId e uma lista válida de segmentos." }, 400);
+   if (!Array.isArray(rawSegments) || rawSegments.length === 0 || rawSegments.length > 5000) {
+     return c.json({ error: "Informe uma lista válida de segmentos." }, 400);
    }
 
    const segments: Array<{ attachmentId: string; duration: number }> = [];
@@ -5046,9 +5046,30 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
      return c.json({ error: e.message || "Segmentos inválidos." }, 400);
    }
 
-   const item = await resolveItem(c.env.DB, rawItemId);
+   let item = rawItemId ? await resolveItem(c.env.DB, rawItemId) : null;
+   if (!item && body.createIfMissing === true) {
+     const mediaId = String(body.mediaId || "").trim();
+     const title = String(body.title || body.Name || "").trim();
+     const kind = String(body.kind || body.Type || "Filme").trim().toLowerCase();
+     if (!mediaId || !/^[A-Za-z0-9_-]{1,80}$/.test(mediaId) || !title || title.length > 300) {
+       return c.json({ error: "Para criar item, informe mediaId e title válidos." }, 400);
+     }
+     if (["filme", "movie", "movies"].includes(kind)) {
+       const libraryId = "stoat_library_filmes";
+       rawItemId = "stoat_movie_" + mediaId;
+       await c.env.DB.prepare(
+         "INSERT OR IGNORE INTO Libraries (Id, Name, FolderId, CollectionType, Uuid) VALUES (?, 'Filme', 'stoat://filmes', 'movies', ?)"
+       ).bind(libraryId, toValidUuid(libraryId)).run();
+       await c.env.DB.prepare(
+         "INSERT OR IGNORE INTO Items (Id, LibraryId, Type, Name, Uuid) VALUES (?, ?, 'Movie', ?, ?)"
+       ).bind(rawItemId, libraryId, title, toValidUuid(rawItemId)).run();
+       item = await resolveItem(c.env.DB, rawItemId);
+     } else {
+       return c.json({ error: "Criação automática está habilitada apenas para filmes. Para séries, associe um Episode existente." }, 422);
+     }
+   }
    if (!item || !["Movie", "Episode"].includes(String(item.Type))) {
-     return c.json({ error: "Filme ou episódio não encontrado. Sincronize a biblioteca antes do upload." }, 404);
+     return c.json({ error: "Filme ou episódio não encontrado. Sincronize a biblioteca ou habilite createIfMissing para um filme." }, 404);
    }
 
    const duration = Number(body.durationSeconds ?? body.DurationSeconds ?? totalDuration);
