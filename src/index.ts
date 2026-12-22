@@ -4136,7 +4136,8 @@ const itemsHandler = async (c: any) => {
   // --- FALLBACK GOOGLE DRIVE ---
   // Bibliotecas Stoat usam FolderId virtual (ex.: stoat_filme/stoat_serie), nunca IDs do Drive.
   const stoatLibraryRoot = parentId ? await resolveLibrary(c.env.DB, parentId) : null;
-  const isStoatLibraryRoot = !!stoatLibraryRoot && String(stoatLibraryRoot.FolderId || "").startsWith("stoat_");
+  const stoatFolderId = String(stoatLibraryRoot?.FolderId || "");
+  const isStoatLibraryRoot = !!stoatLibraryRoot && (stoatFolderId.startsWith("stoat_") || stoatFolderId.startsWith("stoat://"));
   if (results.length === 0 && parentId && !isStoatLibraryRoot && !parentId.startsWith("album_") && !parentId.startsWith("view_") && !parentId.startsWith("artist_") && !parentId.startsWith("genre_")) {
     try {
       let driveFolderId = parentId;
@@ -5081,9 +5082,9 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
        return c.json({ error: "Para criar item, informe mediaId e title válidos." }, 400);
      }
      if (["filme", "movie", "movies"].includes(kind)) {
-       // Reutiliza a biblioteca Filme já existente; só cria uma virtual Stoat se não houver.
+       // Nunca reutiliza uma biblioteca Drive só porque ela também se chama "Filme".
        const existingLibrary: any = await c.env.DB.prepare(
-         "SELECT Id FROM Libraries WHERE LOWER(Name) = 'filme' ORDER BY CASE WHEN Id = 'filme' THEN 0 ELSE 1 END LIMIT 1"
+         "SELECT Id, FolderId FROM Libraries WHERE LOWER(Name) = 'filme' AND (FolderId LIKE 'stoat://%' OR FolderId LIKE 'stoat_%') ORDER BY CASE WHEN Id = 'stoat_library_filmes' THEN 0 ELSE 1 END LIMIT 1"
        ).first();
        const libraryId = String(existingLibrary?.Id || "stoat_library_filmes");
        rawItemId = rawItemId || ("stoat_movie_" + mediaId);
@@ -5091,6 +5092,10 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
          await c.env.DB.prepare(
            "INSERT OR IGNORE INTO Libraries (Id, Name, FolderId, CollectionType, Uuid) VALUES (?, 'Filme', 'stoat://filmes', 'movies', ?)"
          ).bind(libraryId, toValidUuid(libraryId)).run();
+       }
+       const verifiedLibrary: any = await c.env.DB.prepare("SELECT FolderId FROM Libraries WHERE Id = ?").bind(libraryId).first();
+       if (!verifiedLibrary || !String(verifiedLibrary.FolderId || "").startsWith("stoat://")) {
+         return c.json({ error: "ID reservado para biblioteca Stoat já está ocupado por outra origem. Corrija o cadastro da biblioteca antes de importar." }, 409);
        }
        await c.env.DB.prepare(
          "INSERT OR IGNORE INTO Items (Id, LibraryId, Type, Name, Uuid) VALUES (?, ?, 'Movie', ?, ?)"
@@ -5104,9 +5109,9 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
        if (!seriesTitle || seriesTitle.length > 300 || !Number.isInteger(seasonNumber) || seasonNumber < 1 || seasonNumber > 999 || !Number.isInteger(episodeNumber) || episodeNumber < 1 || episodeNumber > 999) {
          return c.json({ error: "Para criar episódio, informe seriesTitle, seasonNumber e episodeNumber válidos." }, 422);
        }
-       // Reutiliza a biblioteca Série já existente; não cria uma categoria duplicada.
+       // Nunca reutiliza uma biblioteca Drive só porque ela também se chama "Série".
        const existingLibrary: any = await c.env.DB.prepare(
-         "SELECT Id FROM Libraries WHERE LOWER(Name) IN ('série', 'serie') ORDER BY CASE WHEN Id = 'serie' THEN 0 ELSE 1 END LIMIT 1"
+         "SELECT Id, FolderId FROM Libraries WHERE LOWER(Name) IN ('série', 'serie') AND (FolderId LIKE 'stoat://%' OR FolderId LIKE 'stoat_%') ORDER BY CASE WHEN Id = 'stoat_library_series' THEN 0 ELSE 1 END LIMIT 1"
        ).first();
        const libraryId = String(existingLibrary?.Id || "stoat_library_series");
        const seriesId = "stoat_series_" + toValidUuid("stoat_series:" + seriesTitle);
@@ -5116,6 +5121,10 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
          await c.env.DB.prepare(
            "INSERT OR IGNORE INTO Libraries (Id, Name, FolderId, CollectionType, Uuid) VALUES (?, 'Série', 'stoat://series', 'tvshows', ?)"
          ).bind(libraryId, toValidUuid(libraryId)).run();
+       }
+       const verifiedLibrary: any = await c.env.DB.prepare("SELECT FolderId FROM Libraries WHERE Id = ?").bind(libraryId).first();
+       if (!verifiedLibrary || !String(verifiedLibrary.FolderId || "").startsWith("stoat://")) {
+         return c.json({ error: "ID reservado para biblioteca Stoat já está ocupado por outra origem. Corrija o cadastro da biblioteca antes de importar." }, 409);
        }
        await c.env.DB.batch([
          c.env.DB.prepare(
