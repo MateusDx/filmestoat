@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
+import subprocess
 import os
 import re
 import sqlite3
@@ -230,12 +232,40 @@ def main() -> int:
                 "size": int(part["size"] or 0),
             })
 
+        # Recupera os metadados reais do HLS já codificado sem reenviar
+        # nenhum anexo. Isso permite corrigir itens já importados no D1.
+        media_info = None
+        probe = shutil.which("ffprobe")
+        probe_candidates = [
+            data_dir / "work" / media_id / "part_00000.ts",
+            data_dir / "work" / media_id / "part_00001.ts",
+            playlist_dir / media_id / "part_00000.ts",
+            playlist_dir / media_id / "part_00001.ts",
+        ]
+        probe_path = next((path for path in probe_candidates if path.is_file()), None)
+        if probe and probe_path:
+            probe_run = subprocess.run(
+                [probe, "-v", "error", "-show_format", "-show_streams", "-of", "json", str(probe_path)],
+                capture_output=True, text=True,
+            )
+            if probe_run.returncode == 0:
+                try:
+                    media_info = json.loads(probe_run.stdout)
+                    if not any(stream.get("codec_type") == "video" for stream in media_info.get("streams", [])):
+                        media_info = None
+                    elif total_duration > 0:
+                        media_info.setdefault("format", {})["duration"] = str(total_duration)
+                except (TypeError, ValueError):
+                    media_info = None
+
         payload = {
             "itemId": item_id,
             "durationSeconds": total_duration if total_duration > 0 else sum(durations),
             "sizeBytes": sum(int(part["size"] or 0) for part in parts),
             "segments": segments,
         }
+        if media_info:
+            payload["mediaInfo"] = media_info
         if create_missing:
             payload.update({
                 "createIfMissing": True,
