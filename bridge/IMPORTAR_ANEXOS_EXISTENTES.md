@@ -41,6 +41,12 @@ Somente depois de conferir a simulação:
 python .\bridge\import_existing_parts.py --apply
 ```
 
+Para gravar somente o filme de teste:
+
+```powershell
+python .\bridge\import_existing_parts.py --media-id e173bc17a27a --apply
+```
+
 O importador exige sequência contínua de partes começando em 1, ignora uploads incompletos e exige mapeamento explícito para episódios de séries, evitando associar episódios homônimos incorretamente.
 
 ## Mapeamento de séries
