@@ -4346,12 +4346,12 @@ const handleShowsEpisodes = async (c: any) => {
   let results: any[] = [];
   let seasonMap = new Map<string, any>();
   let realSeasonId = requestedSeasonId;
-  if (rawSeasonId && rawSeasonId !== "undefined") {
-    const sRow = await resolveItem(c.env.DB, rawSeasonId);
+  if (requestedSeasonId && requestedSeasonId !== "undefined") {
+    const sRow = await resolveItem(c.env.DB, requestedSeasonId);
     if (sRow) {
       realSeasonId = sRow.Id;
       seasonMap.set(sRow.Id, sRow);
-      seasonMap.set(rawSeasonId, sRow);
+      seasonMap.set(requestedSeasonId, sRow);
     }
     results = (
       await c.env.DB.prepare(
