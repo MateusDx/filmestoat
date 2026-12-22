@@ -5292,7 +5292,7 @@ const streamHandler = async (c: any) => {
         "SELECT AttachmentId AS attachmentId, Duration AS duration FROM StoatParts WHERE ItemId = ? ORDER BY PartNo ASC"
       ).bind(item.Id).all();
       let playlist: string;
-      try { playlist = buildStoatPlaylist(parts || [], "segments", c.req.query("api_key") || c.req.query("apikey") || ""); } catch (e: any) { return c.text(e.message || "Manifesto Stoat inválido", 500); }
+      try { playlist = buildStoatPlaylist(parts || [], "segments", extractAuth(c.req.raw).token || ""); } catch (e: any) { return c.text(e.message || "Manifesto Stoat inválido", 500); }
       const headers = new Headers({
         "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
         "Cache-Control": "private, no-store",
