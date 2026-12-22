@@ -95,7 +95,7 @@ O script lê `parts` em ordem de `part_no`, reutiliza os `attachment_id` já exi
 
 ## Reprodução
 
-Depois do registro, o PlaybackInfo do item anuncia uma fonte HLS em `/Videos/{itemId}/master.m3u8`. O Worker valida a sessão e gera a playlist com URLs dos anexos no CDN do Stoat. O player busca os segmentos diretamente no CDN.
+Depois do registro, o PlaybackInfo do item anuncia uma fonte HLS em `/Videos/{itemId}/main.m3u8`. O Worker valida a sessão e gera a playlist com URLs dos anexos no CDN do Stoat. O player busca os segmentos diretamente no CDN.
 
 Se o manifesto não estiver registrado, o Filmestoat mantém o fluxo anterior pelo Google Drive.
 
