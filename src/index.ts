@@ -5094,7 +5094,7 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
          ).bind(libraryId, toValidUuid(libraryId)).run();
        }
        const verifiedLibrary: any = await c.env.DB.prepare("SELECT FolderId FROM Libraries WHERE Id = ?").bind(libraryId).first();
-       if (!verifiedLibrary || !String(verifiedLibrary.FolderId || "").startsWith("stoat://")) {
+       if (!verifiedLibrary || !(String(verifiedLibrary.FolderId || "").startsWith("stoat://") || String(verifiedLibrary.FolderId || "").startsWith("stoat_"))) {
          return c.json({ error: "ID reservado para biblioteca Stoat já está ocupado por outra origem. Corrija o cadastro da biblioteca antes de importar." }, 409);
        }
        await c.env.DB.prepare(
@@ -5123,7 +5123,7 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
          ).bind(libraryId, toValidUuid(libraryId)).run();
        }
        const verifiedLibrary: any = await c.env.DB.prepare("SELECT FolderId FROM Libraries WHERE Id = ?").bind(libraryId).first();
-       if (!verifiedLibrary || !String(verifiedLibrary.FolderId || "").startsWith("stoat://")) {
+       if (!verifiedLibrary || !(String(verifiedLibrary.FolderId || "").startsWith("stoat://") || String(verifiedLibrary.FolderId || "").startsWith("stoat_"))) {
          return c.json({ error: "ID reservado para biblioteca Stoat já está ocupado por outra origem. Corrija o cadastro da biblioteca antes de importar." }, 409);
        }
        await c.env.DB.batch([
