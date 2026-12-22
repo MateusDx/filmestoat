@@ -4107,7 +4107,15 @@ const itemsHandler = async (c: any) => {
   const stoatLibraryRoot = parentId ? await resolveLibrary(c.env.DB, parentId) : null;
   const stoatFolderId = String(stoatLibraryRoot?.FolderId || "");
   const isStoatLibraryRoot = !!stoatLibraryRoot && (stoatFolderId.startsWith("stoat_") || stoatFolderId.startsWith("stoat://"));
-  if (results.length === 0 && parentId && !isStoatLibraryRoot && !parentId.startsWith("album_") && !parentId.startsWith("view_") && !parentId.startsWith("artist_") && !parentId.startsWith("genre_")) {
+  // Uma série/temporada Stoat vazia também não é uma pasta do Google Drive.
+  const stoatParentItem = results.length === 0 && parentId ? await resolveItem(c.env.DB, parentId) : null;
+  const stoatParentLibrary = stoatParentItem?.LibraryId
+    ? await resolveLibrary(c.env.DB, stoatParentItem.LibraryId)
+    : null;
+  const stoatParentFolderId = String(stoatParentLibrary?.FolderId || "");
+  const isStoatItemParent = !!stoatParentLibrary &&
+    (stoatParentFolderId.startsWith("stoat_") || stoatParentFolderId.startsWith("stoat://"));
+  if (results.length === 0 && parentId && !isStoatLibraryRoot && !isStoatItemParent && !parentId.startsWith("album_") && !parentId.startsWith("view_") && !parentId.startsWith("artist_") && !parentId.startsWith("genre_")) {
     try {
       let driveFolderId = parentId;
       const maybeLib = await resolveLibrary(c.env.DB, parentId);
