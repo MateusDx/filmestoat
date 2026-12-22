@@ -26,27 +26,34 @@ automaticamente.
 
 ## 2. Configurar secrets
 
-Cadastre cada valor no terminal, um comando por vez. O Wrangler solicitará o
-valor sem precisar colocá-lo no comando:
+Para a primeira publicação do catálogo VOD via Stoat, configure somente estes
+dois secrets, um comando por vez. O Wrangler solicitará o valor sem colocá-lo
+no histórico do comando:
 
 ```powershell
-npx wrangler secret put GDRIVE_CLIENT_SECRET
-npx wrangler secret put GDRIVE_REFRESH_TOKEN
-npx wrangler secret put TMDB_API_KEY
-npx wrangler secret put RCLONE_PASS
-npx wrangler secret put RCLONE_SALT
-npx wrangler secret put STOAT_INGEST_SECRET
 npx wrangler secret put INITIAL_ADMIN_PASSWORD
+npx wrangler secret put STOAT_INGEST_SECRET
 ```
 
-`INITIAL_ADMIN_PASSWORD` deve ter pelo menos 16 caracteres. Escolha uma senha exclusiva e informe-a diretamente no prompt do Wrangler; não a envie pelo chat nem a coloque no repositório. Sem esse secret, o Worker não cria a conta `admin` automaticamente. Se já existir uma conta `admin` sem senha, o secret permite definir sua senha inicial.
+`INITIAL_ADMIN_PASSWORD` deve ter pelo menos 16 caracteres. Escolha uma senha
+exclusiva e informe-a diretamente no prompt do Wrangler; não a envie pelo chat
+nem a coloque no repositório. O Worker cria o usuário `admin` somente se ele
+ainda não existir; se existir sem senha, define a senha. Uma senha já configurada
+nunca é substituída. O bootstrap também funciona se o secret for adicionado
+depois da primeira inicialização do schema.
 
 Use o mesmo `STOAT_INGEST_SECRET` posteriormente na bridge local como
 `FILMESTOAT_INGEST_SECRET`. Não publique nem envie esse valor em mensagens.
 
+Secrets de outras integrações são opcionais e só devem ser cadastrados se
+essas funções forem ativadas:
+- Google Drive: `GDRIVE_CLIENT_SECRET` e `GDRIVE_REFRESH_TOKEN`.
+- Metadados e busca de posters/episódios TMDB: `TMDB_API_KEY`.
+- Arquivos com nomes criptografados via rclone: `RCLONE_PASS` e `RCLONE_SALT`.
+
 Os campos não secretos `GDRIVE_CLIENT_ID` e `GDRIVE_TEAM_DRIVE_ID` podem ser
 configurados em **Workers & Pages → driveflin → Settings → Variables and Secrets**.
-Se o Google Drive não for usado nesta etapa, esses campos podem permanecer vazios.
+Para a etapa atual de Stoat VOD, podem permanecer vazios.
 
 ## 3. Publicar
 
