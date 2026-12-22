@@ -126,6 +126,11 @@ def main() -> int:
     for media in media_rows:
         media_id = str(media["id"])
         title = str(media["title"] or media_id)
+        status = str(media["status"] or "").strip().casefold()
+        if status not in ("concluido", "stoat_enviado_sem_registro"):
+            print(f"[IGNORADO] {media_id} ({title}): upload não está concluído (status={status or 'vazio'}).")
+            skipped += 1
+            continue
         kind = str(media["kind"] or "Filme").strip().casefold()
         expected_type = "Movie" if kind in ("filme", "movie", "movies") else "Episode" if kind in ("série", "serie", "series", "episode", "episódio", "episodio") else ""
         if not expected_type:
