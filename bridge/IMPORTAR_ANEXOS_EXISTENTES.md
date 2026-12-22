@@ -25,6 +25,12 @@ Se o script estiver diretamente na raiz:
 python .\import_existing_parts.py --db .\data\bridge.db --playlist-dir .\data\library
 ```
 
+Para testar primeiro somente o filme já enviado (`e173bc17a27a`), use:
+
+```powershell
+python .\\bridge\\import_existing_parts.py --media-id e173bc17a27a
+```
+
 Confira se cada mídia aparece como `[SIMULAÇÃO]`, se a contagem de segmentos está correta e se nada concluído foi ignorado.
 
 ## Gravar os manifestos
