@@ -3194,7 +3194,7 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
   const keyParam = apiKey ? `api_key=${encodeURIComponent(apiKey)}` : "";
   const hasStoatHls = isVideo && Number(row.StoatPartCount || 0) > 0;
   const directUrl = hasStoatHls
-    ? `/Videos/${mediaId}/master.m3u8?mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`
+    ? `/Videos/${mediaId}/main.m3u8?mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`
     : isAudio
       ? `/Audio/${mediaId}/stream.${container}?Static=true&mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`
       : `/Videos/${mediaId}/stream.${container}?Static=true&mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`;
