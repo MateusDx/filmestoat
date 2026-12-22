@@ -4134,7 +4134,10 @@ const itemsHandler = async (c: any) => {
   }
 
   // --- FALLBACK GOOGLE DRIVE ---
-  if (results.length === 0 && parentId && !parentId.startsWith("album_") && !parentId.startsWith("view_") && !parentId.startsWith("artist_") && !parentId.startsWith("genre_")) {
+  // Bibliotecas Stoat usam FolderId virtual (ex.: stoat_filme/stoat_serie), nunca IDs do Drive.
+  const stoatLibraryRoot = parentId ? await resolveLibrary(c.env.DB, parentId) : null;
+  const isStoatLibraryRoot = !!stoatLibraryRoot && String(stoatLibraryRoot.FolderId || "").startsWith("stoat_");
+  if (results.length === 0 && parentId && !isStoatLibraryRoot && !parentId.startsWith("album_") && !parentId.startsWith("view_") && !parentId.startsWith("artist_") && !parentId.startsWith("genre_")) {
     try {
       let driveFolderId = parentId;
       const maybeLib = await resolveLibrary(c.env.DB, parentId);
