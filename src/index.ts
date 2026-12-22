@@ -4302,15 +4302,22 @@ const handleShowsSeasons = async (c: any) => {
   const { results } = await c.env.DB.prepare(
     "SELECT * FROM Items WHERE ParentId = ? AND Type = 'Season' ORDER BY IndexNumber ASC"
   ).bind(seriesId).all();
+  const episodeCounts = await c.env.DB.prepare(
+    "SELECT ParentId, COUNT(*) AS EpisodeCount FROM Items WHERE Type = 'Episode' GROUP BY ParentId"
+  ).all();
+  const episodeCountBySeason = new Map((episodeCounts.results || []).map((r: any) => [r.ParentId, Number(r.EpisodeCount || 0)]));
 
   const items = results.map((row: any) => {
     const seasonUuid = row.Uuid || toValidUuid(row.Id);
+    const episodeCount = episodeCountBySeason.get(row.Id) || 0;
     return {
       Name: row.Name,
       ServerId: SERVER_ID,
       Id: seasonUuid,
       Type: "Season",
       IsFolder: true,
+      ChildCount: episodeCount,
+      RecursiveItemCount: episodeCount,
       IndexNumber: row.IndexNumber || 1,
       SeriesName: seriesName,
       SeriesId: seriesUuid,
@@ -4328,7 +4335,7 @@ const handleShowsSeasons = async (c: any) => {
       DisplayPreferencesId: toValidUuid("displaypref_" + row.Id),
       UserData: {
         PlayedPercentage: 0,
-        UnplayedItemCount: 10,
+        UnplayedItemCount: episodeCount,
         PlaybackPositionTicks: 0,
         PlayCount: 0,
         IsFavorite: false,
