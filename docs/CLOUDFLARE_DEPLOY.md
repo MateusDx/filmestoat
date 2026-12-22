@@ -36,7 +36,10 @@ npx wrangler secret put TMDB_API_KEY
 npx wrangler secret put RCLONE_PASS
 npx wrangler secret put RCLONE_SALT
 npx wrangler secret put STOAT_INGEST_SECRET
+npx wrangler secret put INITIAL_ADMIN_PASSWORD
 ```
+
+`INITIAL_ADMIN_PASSWORD` deve ter pelo menos 16 caracteres. Escolha uma senha exclusiva e informe-a diretamente no prompt do Wrangler; não a envie pelo chat nem a coloque no repositório. Sem esse secret, o Worker não cria a conta `admin` automaticamente. Se já existir uma conta `admin` sem senha, o secret permite definir sua senha inicial.
 
 Use o mesmo `STOAT_INGEST_SECRET` posteriormente na bridge local como
 `FILMESTOAT_INGEST_SECRET`. Não publique nem envie esse valor em mensagens.
