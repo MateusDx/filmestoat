@@ -22,7 +22,7 @@ import requests
 def norm(value: str) -> str:
     value = unicodedata.normalize("NFKD", (value or "").casefold().strip())
     value = "".join(ch for ch in value if not unicodedata.combining(ch))
-    value = re.sub(r"\\.[a-z0-9]{2,5}$", "", value)
+    value = re.sub(r"\.[a-z0-9]{2,5}$", "", value)
     value = re.sub(r"[^a-z0-9]+", "", value)
     return value
 
