@@ -3232,7 +3232,9 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
     Formats: [],
     Bitrate: parsed.Bitrate,
     RequiredHttpHeaders: {},
-    TranscodingSubProtocol: "http",
+    // Jellyfin Web só ativa o HLS.js quando identifica explicitamente o protocolo HLS.
+    // "http" fazia o navegador tratar a playlist .m3u8 como vídeo direto e ignorar o vídeo.
+    TranscodingSubProtocol: hasStoatHls ? "hls" : "http",
     DefaultAudioStreamIndex: defaultAudioIdx,
     DefaultSubtitleStreamIndex: -1,
     HasSegments: hasStoatHls,
@@ -5241,14 +5243,55 @@ const streamHandler = async (c: any) => {
     }
     if (!item) return c.text("Item not found", 404);
 
+    // Segmentos Stoat são entregues pelo Worker para padronizar MIME,
+    // autenticação e suporte a Range em todos os clientes Jellyfin.
+    const segmentMatch = path.match(/\/segments\/(\d+)\.ts$/i);
+    if (segmentMatch && Number(item.StoatPartCount || 0) > 0) {
+      const partNo = Number(segmentMatch[1]);
+      if (!Number.isSafeInteger(partNo) || partNo < 0) return c.text("Segmento inválido", 400);
+      const part = await c.env.DB.prepare(
+        "SELECT AttachmentId, Filename FROM StoatParts WHERE ItemId = ? AND PartNo = ?"
+      ).bind(item.Id, partNo).first() as any;
+      if (!part?.AttachmentId) return c.text("Segmento não encontrado", 404);
+      const upstreamUrl = getStoatAttachmentUrl(String(part.AttachmentId));
+      const upstreamHeaders = new Headers();
+      const rangeHeader = c.req.header("Range");
+      if (rangeHeader) upstreamHeaders.set("Range", rangeHeader);
+      const upstream = await fetch(upstreamUrl, {
+        method: c.req.method === "HEAD" ? "HEAD" : "GET",
+        headers: upstreamHeaders,
+      });
+      if (!upstream.ok && upstream.status !== 206) {
+        console.error("[stoat] segmento CDN respondeu", upstream.status, partNo);
+        return c.text("Segmento indisponível", upstream.status === 404 ? 404 : 502);
+      }
+      const segmentHeaders = new Headers({
+        "Content-Type": "video/mp2t",
+        "Accept-Ranges": "bytes",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+        "Access-Control-Allow-Headers": "Authorization, Range, Content-Type, X-Emby-Token, X-MediaBrowser-Token",
+        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
+        "Cache-Control": "private, max-age=3600",
+      });
+      for (const name of ["Content-Length", "Content-Range"]) {
+        const value = upstream.headers.get(name);
+        if (value) segmentHeaders.set(name, value);
+      }
+      return new Response(c.req.method === "HEAD" ? null : upstream.body, {
+        status: upstream.status,
+        headers: segmentHeaders,
+      });
+    }
+
     // Se o vídeo foi publicado no Stoat, o Worker entrega a playlist HLS;
-    // os segmentos são carregados diretamente do CDN do Stoat pelo player.
+    // cada segmento usa a rota autenticada acima, sem redirecionamento externo.
     if (Number(item.StoatPartCount || 0) > 0) {
       const { results: parts } = await c.env.DB.prepare(
         "SELECT AttachmentId AS attachmentId, Duration AS duration FROM StoatParts WHERE ItemId = ? ORDER BY PartNo ASC"
       ).bind(item.Id).all();
       let playlist: string;
-      try { playlist = buildStoatPlaylist(parts || []); } catch (e: any) { return c.text(e.message || "Manifesto Stoat inválido", 500); }
+      try { playlist = buildStoatPlaylist(parts || [], "segments", extractAuth(c.req.raw).token || ""); } catch (e: any) { return c.text(e.message || "Manifesto Stoat inválido", 500); }
       const headers = new Headers({
         "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
         "Cache-Control": "private, no-store",

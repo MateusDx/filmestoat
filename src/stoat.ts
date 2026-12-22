@@ -17,7 +17,9 @@ export function getStoatAttachmentUrl(attachmentId: string): string {
 }
 
 export function buildStoatPlaylist(
-  segments: StoatSegment[]
+  segments: StoatSegment[],
+  segmentPath = "segments",
+  apiKey = ""
 ): string {
   if (!segments.length) {
     throw new Error("Nenhum segmento encontrado para este vídeo.");
@@ -45,7 +47,8 @@ export function buildStoatPlaylist(
 
   segments.forEach((segment, index) => {
     lines.push(`#EXTINF:${durations[index].toFixed(6)},`);
-    lines.push(getStoatAttachmentUrl(segment.attachmentId));
+    const auth = apiKey ? `?api_key=${encodeURIComponent(apiKey)}` : "";
+    lines.push(`${segmentPath}/${index}.ts${auth}`);
   });
 
   lines.push("#EXT-X-ENDLIST");
