@@ -2,7 +2,7 @@
 
 ## Objetivo
 
-A bridge continua responsável por receber o vídeo, gerar HLS com FFmpeg e enviar cada segmento como anexo ao Stoat. O Worker Filmestoat guarda somente o manifesto (IDs dos anexos e duração) no D1 e entrega a playlist HLS autenticada ao player. Os segmentos são baixados do CDN do Stoat; a bridge não precisa permanecer ligada durante a reprodução.
+A bridge continua responsável por receber o vídeo, gerar HLS com FFmpeg e enviar cada segmento como anexo ao Stoat. O Worker Filmestoat guarda os metadados dos segmentos na tabela D1 existente `StoatParts` (IDs dos anexos e duração) e entrega a playlist HLS autenticada ao player. Os segmentos são baixados do CDN do Stoat; a bridge não precisa permanecer ligada durante a reprodução.
 
 ## Preparação no Cloudflare
 
@@ -41,14 +41,14 @@ Corpo:
 }
 ```
 
-- `itemId`: ID interno ou UUID Jellyfin do filme/episódio já cadastrado na biblioteca Filmestoat.
+- `itemId`: ID interno (`Items.Id`) ou UUID Jellyfin do filme/episódio já cadastrado na biblioteca Filmestoat. A associação persistida é `StoatParts.ItemId = Items.Id`.
 - `attachmentId`: ID retornado pelo upload do anexo Stoat, não a URL completa.
 - `duration`: duração em segundos do segmento correspondente, na mesma ordem da playlist.
 - `durationSeconds`: duração total do vídeo. Se omitida, a soma das durações dos segmentos será usada.
 - `sizeBytes`: tamanho original do vídeo; opcional.
 - `mediaInfo`: JSON do `ffprobe` (format e streams); opcional, recomendado para informar codecs, faixas de áudio/legenda, resolução e duração ao player.
 
-A bridge só deve chamar esse endpoint depois que **todos** os segmentos tiverem sido enviados com sucesso. Em caso de erro ou upload parcial, não publique um manifesto incompleto.
+A bridge só deve chamar esse endpoint depois que **todos** os segmentos tiverem sido enviados com sucesso. Para importar os 315 segmentos já enviados, basta ler os registros locais de `parts` em ordem de `part_no` e enviar os IDs existentes; não é necessário reenviar os arquivos ao Stoat. Em caso de erro ou upload parcial, não publique um manifesto incompleto.
 
 Resposta de sucesso:
 
@@ -72,6 +72,6 @@ Se o manifesto não estiver registrado, o Filmestoat mantém o fluxo anterior pe
 
 - O endpoint de ingestão exige o secret compartilhado e não depende de uma sessão Jellyfin.
 - A rota da playlist continua exigindo sessão Jellyfin.
-- O manifesto fica em `Items.StoatSegments`; duração e origem ficam em `StoatDuration` e `PlaybackSource`.
-- Sincronizações do Google Drive não devem limpar esses campos ao atualizar o mesmo item.
+- Os segmentos ficam em `StoatParts`, ordenados por `PartNo`; cada linha guarda `AttachmentId`, `Filename`, `Duration` e `Size`. Não é criada uma coluna JSON duplicada em `Items`.
+- A sincronização do Google Drive não apaga os registros `StoatParts` ao atualizar o mesmo item.
 - Não apague registros da bridge nem reenvie os vídeos existentes durante a implementação.
