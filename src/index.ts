@@ -5251,10 +5251,7 @@ const streamHandler = async (c: any) => {
         "SELECT AttachmentId, Filename FROM StoatParts WHERE ItemId = ? AND PartNo = ?"
       ).bind(item.Id, partNo).first() as any;
       if (!part?.AttachmentId) return c.text("Segmento não encontrado", 404);
-      const filename = /^part_\d+\.ts$/i.test(String(part.Filename || ""))
-        ? String(part.Filename)
-        : `part_${String(partNo).padStart(5, "0")}.ts`;
-      const upstreamUrl = `https://cdn.stoatusercontent.com/attachments/${encodeURIComponent(part.AttachmentId)}/${filename}`;
+      const upstreamUrl = getStoatAttachmentUrl(String(part.AttachmentId));
       const upstreamHeaders = new Headers();
       const rangeHeader = c.req.header("Range");
       if (rangeHeader) upstreamHeaders.set("Range", rangeHeader);
