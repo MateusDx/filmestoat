@@ -5100,6 +5100,7 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
    }
 
    const duration = Number(body.durationSeconds ?? body.DurationSeconds ?? totalDuration);
+   const sizeBytes = Math.max(0, Number(body.sizeBytes ?? body.SizeBytes ?? 0) || 0);
    const mediaInfo = body.mediaInfo ?? body.MediaInfo ?? null;
    if (!Number.isFinite(duration) || duration <= 0 || duration > 24 * 60 * 60) {
      return c.json({ error: "Duração total inválida." }, 400);
@@ -5127,8 +5128,10 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
    }
    await c.env.DB.prepare("DELETE FROM StoatParts WHERE ItemId = ? AND PartNo >= ?")
      .bind(item.Id, segments.length).run();
-   if (mediaInfoJson) {
-     await c.env.DB.prepare("UPDATE Items SET MediaInfo = ? WHERE Id = ?").bind(mediaInfoJson, item.Id).run();
+   if (mediaInfoJson || sizeBytes > 0) {
+     await c.env.DB.prepare(
+       "UPDATE Items SET MediaInfo = COALESCE(?, MediaInfo), Size = CASE WHEN ? > 0 THEN ? ELSE Size END WHERE Id = ?"
+     ).bind(mediaInfoJson, sizeBytes, sizeBytes, item.Id).run();
    }
 
    return c.json({
