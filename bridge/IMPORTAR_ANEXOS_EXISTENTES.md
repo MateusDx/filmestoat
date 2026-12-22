@@ -19,7 +19,7 @@ Execute na pasta raiz da bridge:
 python .\bridge\import_existing_parts.py
 ```
 
-Se o script estiver diretamente na raiz:
+Se estiver com o PowerShell aberto dentro da pasta `bridge`:
 
 ```powershell
 python .\import_existing_parts.py --db .\data\bridge.db --playlist-dir .\data\library
@@ -28,7 +28,7 @@ python .\import_existing_parts.py --db .\data\bridge.db --playlist-dir .\data\li
 Para testar primeiro somente o filme já enviado (`e173bc17a27a`), use:
 
 ```powershell
-python .\\bridge\\import_existing_parts.py --media-id e173bc17a27a
+python .\bridge\import_existing_parts.py --media-id e173bc17a27a
 ```
 
 Confira se cada mídia aparece como `[SIMULAÇÃO]`, se a contagem de segmentos está correta e se nada concluído foi ignorado.
