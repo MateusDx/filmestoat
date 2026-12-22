@@ -54,6 +54,12 @@ export async function createDatabaseBackup(env: any): Promise<any> {
     userItemData = results;
   } catch (e) {}
 
+  let stoatParts: any[] = [];
+  try {
+    const { results } = await env.DB.prepare("SELECT * FROM StoatParts ORDER BY ItemId, PartNo").all();
+    stoatParts = results;
+  } catch (e) {}
+
   const dateCreated = new Date().toISOString();
   const backupData = {
     version: 2,
@@ -70,6 +76,7 @@ export async function createDatabaseBackup(env: any): Promise<any> {
       PlaybackProgress: progress,
       Users: users,
       UserData: userItemData,
+      StoatParts: stoatParts,
     },
   };
 
@@ -242,7 +249,7 @@ export async function restoreDatabaseBackup(env: any, fileId: string): Promise<a
     "Id", "ParentId", "LibraryId", "Type", "Name", "Overview",
     "IndexNumber", "ParentIndexNumber", "FolderId", "FileId",
     "EncryptedName", "Size", "PrimaryImageFileId", "BackdropImageFileId",
-    "TmdbId", "MediaInfo", "StoatSegments", "StoatDuration", "PlaybackSource", "DateCreated", "Uuid"
+    "TmdbId", "MediaInfo", "DateCreated", "Uuid"
   ];
   if (Array.isArray(t.Items)) {
     for (const it of t.Items) {
@@ -258,6 +265,15 @@ export async function restoreDatabaseBackup(env: any, fileId: string): Promise<a
     for (const cfg of t.Config) {
       if (!cfg || !cfg.Key) continue;
       stmts.push(db.prepare("INSERT OR REPLACE INTO Config (Key, Value) VALUES (?, ?)").bind(cfg.Key, cfg.Value));
+    }
+  }
+
+  if (Array.isArray(t.StoatParts)) {
+    for (const part of t.StoatParts) {
+      if (!part || !part.ItemId || !Number.isInteger(Number(part.PartNo)) || !part.AttachmentId) continue;
+      stmts.push(db.prepare(
+        "INSERT OR REPLACE INTO StoatParts (ItemId, PartNo, AttachmentId, Filename, Duration, Size) VALUES (?, ?, ?, ?, ?, ?)"
+      ).bind(part.ItemId, Number(part.PartNo), part.AttachmentId, part.Filename ?? null, part.Duration ?? 20.02, part.Size ?? null));
     }
   }
 
@@ -306,6 +322,7 @@ export async function restoreDatabaseBackup(env: any, fileId: string): Promise<a
       config: backupData.tables.Config?.length || 0,
       users: restoredUsers,
       userData: restoredUserData.length,
+      stoatParts: backupData.tables.StoatParts?.length || 0,
     },
   };
 }
