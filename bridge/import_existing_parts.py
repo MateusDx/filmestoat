@@ -20,7 +20,7 @@ import requests
 from dotenv import load_dotenv
 
 # Permite executar o importador diretamente na pasta da bridge usando o mesmo .env.
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parent / ".env")
 
 
 def norm(value: str) -> str:
