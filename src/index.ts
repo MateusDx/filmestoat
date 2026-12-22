@@ -5049,7 +5049,6 @@ app.all("/videos/:itemId/subtitles*", handleSubtitles);
    }
 
    const duration = Number(body.durationSeconds ?? body.DurationSeconds ?? totalDuration);
-   const size = Number(body.sizeBytes ?? body.SizeBytes ?? 0);
    const mediaInfo = body.mediaInfo ?? body.MediaInfo ?? null;
    if (!Number.isFinite(duration) || duration <= 0 || duration > 24 * 60 * 60) {
      return c.json({ error: "Duração total inválida." }, 400);
