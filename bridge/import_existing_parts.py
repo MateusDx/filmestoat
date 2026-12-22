@@ -98,6 +98,7 @@ def main() -> int:
     parser.add_argument("--worker-url", default=os.getenv("FILMESTOAT_URL", ""), help="URL base do Worker Filmestoat.")
     parser.add_argument("--secret", default=os.getenv("FILMESTOAT_INGEST_SECRET", ""), help="Secret STOAT_INGEST_SECRET.")
     parser.add_argument("--mapping", default="", help="JSON opcional com mapeamento media_id -> Items.Id.")
+    parser.add_argument("--media-id", default="", help="Processa somente este ID local da mídia.")
     parser.add_argument("--apply", action="store_true", help="Envia os manifestos ao Worker. Sem isso, apenas simula.")
     args = parser.parse_args()
 
@@ -115,9 +116,17 @@ def main() -> int:
 
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
-    media_rows = conn.execute(
-        "SELECT id, title, kind, duration, source_name, status FROM media ORDER BY created, id"
-    ).fetchall()
+    if args.media_id:
+        media_rows = conn.execute(
+            "SELECT id, title, kind, duration, source_name, status FROM media WHERE id = ? ORDER BY created, id",
+            (args.media_id,),
+        ).fetchall()
+        if not media_rows:
+            parser.error(f"ID de mídia não encontrado na bridge: {args.media_id}")
+    else:
+        media_rows = conn.execute(
+            "SELECT id, title, kind, duration, source_name, status FROM media ORDER BY created, id"
+        ).fetchall()
 
     imported = 0
     skipped = 0
