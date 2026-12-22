@@ -152,11 +152,11 @@ async function resolveLibrary(db: D1Database, idOrUuid: string | null | undefine
 async function resolveItem(db: D1Database, idOrUuid: string | null | undefined): Promise<any> {
   if (!idOrUuid) return null;
   const clean = idOrUuid.trim().replace(/-/g, "").toLowerCase();
-  let row = await db.prepare("SELECT * FROM Items WHERE Id = ? OR Uuid = ?").bind(idOrUuid, clean).first();
+  let row = await db.prepare("SELECT Items.*, (SELECT COUNT(*) FROM StoatParts WHERE StoatParts.ItemId = Items.Id) AS StoatPartCount, (SELECT COALESCE(SUM(Duration), 0) FROM StoatParts WHERE StoatParts.ItemId = Items.Id) AS StoatDuration FROM Items WHERE Id = ? OR Uuid = ?").bind(idOrUuid, clean).first();
   if (row) return row;
   const computed = toValidUuid(idOrUuid);
   if (computed !== clean) {
-    row = await db.prepare("SELECT * FROM Items WHERE Uuid = ?").bind(computed).first();
+    row = await db.prepare("SELECT Items.*, (SELECT COUNT(*) FROM StoatParts WHERE StoatParts.ItemId = Items.Id) AS StoatPartCount, (SELECT COALESCE(SUM(Duration), 0) FROM StoatParts WHERE StoatParts.ItemId = Items.Id) AS StoatDuration FROM Items WHERE Uuid = ?").bind(computed).first();
     if (row) return row;
   }
   return null;
@@ -217,9 +217,6 @@ async function ensureSchema(db: D1Database, env?: any) {
         BackdropImageFileId TEXT,
         TmdbId TEXT,
         MediaInfo TEXT,
-        StoatSegments TEXT,
-        StoatDuration REAL,
-        PlaybackSource TEXT,
         DateCreated DATETIME DEFAULT CURRENT_TIMESTAMP
       )`),
       db.prepare(`CREATE TABLE IF NOT EXISTS PlaybackProgress (
@@ -241,6 +238,15 @@ async function ensureSchema(db: D1Database, env?: any) {
         Key TEXT PRIMARY KEY,
         Value TEXT
       )`),
+      db.prepare(`CREATE TABLE IF NOT EXISTS StoatParts (
+        ItemId TEXT NOT NULL,
+        PartNo INTEGER NOT NULL,
+        AttachmentId TEXT NOT NULL,
+        Filename TEXT,
+        Duration REAL NOT NULL DEFAULT 20.02,
+        Size INTEGER,
+        PRIMARY KEY (ItemId, PartNo)
+      )`),
       db.prepare(`CREATE TABLE IF NOT EXISTS UserData (
         UserId TEXT NOT NULL,
         ItemId TEXT NOT NULL,
@@ -255,10 +261,8 @@ async function ensureSchema(db: D1Database, env?: any) {
 
     const alters = [
       "ALTER TABLE Items ADD COLUMN Uuid TEXT",
-      "ALTER TABLE Items ADD COLUMN StoatSegments TEXT",
-      "ALTER TABLE Items ADD COLUMN StoatDuration REAL",
-      "ALTER TABLE Items ADD COLUMN PlaybackSource TEXT",
       "CREATE INDEX IF NOT EXISTS idx_items_uuid ON Items(Uuid)",
+      "CREATE INDEX IF NOT EXISTS idx_stoatparts_item ON StoatParts(ItemId)",
       "ALTER TABLE Libraries ADD COLUMN Uuid TEXT",
       "ALTER TABLE Libraries ADD COLUMN BackdropImageFileId TEXT",
       "CREATE INDEX IF NOT EXISTS idx_libraries_uuid ON Libraries(Uuid)",
@@ -3167,7 +3171,7 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
   const mediaId = requestedId || row.Uuid || toValidUuid(row.Id);
   // Como no Jellyfin, a URL leva o token (players como Chromecast/ExoPlayer não mandam cabeçalho).
   const keyParam = apiKey ? `api_key=${encodeURIComponent(apiKey)}` : "";
-  const hasStoatHls = isVideo && !!row.StoatSegments;
+  const hasStoatHls = isVideo && Number(row.StoatPartCount || 0) > 0;
   const directUrl = hasStoatHls
     ? `/Videos/${mediaId}/master.m3u8?mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`
     : isAudio
@@ -5021,7 +5025,7 @@ app.all("/videos/:itemId/subtitles*", handleSubtitles);
    }
 
    const duration = Number(body.durationSeconds ?? body.DurationSeconds ?? totalDuration);
-   const size = Number(body.sizeBytes ?? body.SizeBytes ?? item.Size ?? 0);
+   const size = Number(body.sizeBytes ?? body.SizeBytes ?? 0);
    const mediaInfo = body.mediaInfo ?? body.MediaInfo ?? null;
    if (!Number.isFinite(duration) || duration <= 0 || duration > 24 * 60 * 60) {
      return c.json({ error: "Duração total inválida." }, 400);
@@ -5037,9 +5041,21 @@ app.all("/videos/:itemId/subtitles*", handleSubtitles);
      }
    }
 
-   await c.env.DB.prepare(
-     "UPDATE Items SET StoatSegments = ?, StoatDuration = ?, PlaybackSource = 'stoat', MediaInfo = COALESCE(?, MediaInfo), Size = CASE WHEN ? > 0 THEN ? ELSE Size END WHERE Id = ?"
-   ).bind(JSON.stringify(segments), duration, mediaInfoJson, Number.isFinite(size) ? size : 0, Number.isFinite(size) ? size : 0, item.Id).run();
+   // UPSERT em lotes: só removemos segmentos antigos depois de inserir todos os novos.
+   // PartNo é sequencial e preserva a ordem recebida da bridge.
+   for (let i = 0; i < segments.length; i += 100) {
+     const batch = segments.slice(i, i + 100).map((part, offset) =>
+       c.env.DB.prepare(
+         "INSERT OR REPLACE INTO StoatParts (ItemId, PartNo, AttachmentId, Filename, Duration, Size) VALUES (?, ?, ?, ?, ?, ?)"
+       ).bind(item.Id, i + offset, part.attachmentId, String(rawSegments[i + offset]?.filename || rawSegments[i + offset]?.Filename || ""), part.duration, Number(rawSegments[i + offset]?.size || rawSegments[i + offset]?.Size || 0))
+     );
+     await c.env.DB.batch(batch);
+   }
+   await c.env.DB.prepare("DELETE FROM StoatParts WHERE ItemId = ? AND PartNo >= ?")
+     .bind(item.Id, segments.length).run();
+   if (mediaInfoJson) {
+     await c.env.DB.prepare("UPDATE Items SET MediaInfo = ? WHERE Id = ?").bind(mediaInfoJson, item.Id).run();
+   }
 
    return c.json({
      success: true,
@@ -5076,11 +5092,12 @@ const streamHandler = async (c: any) => {
 
     // Se o vídeo foi publicado no Stoat, o Worker entrega a playlist HLS;
     // os segmentos são carregados diretamente do CDN do Stoat pelo player.
-    if (item.StoatSegments) {
-      let segments: any[];
-      try { segments = JSON.parse(item.StoatSegments); } catch { return c.text("Manifesto Stoat inválido", 500); }
+    if (Number(item.StoatPartCount || 0) > 0) {
+      const { results: parts } = await c.env.DB.prepare(
+        "SELECT AttachmentId AS attachmentId, Duration AS duration FROM StoatParts WHERE ItemId = ? ORDER BY PartNo ASC"
+      ).bind(item.Id).all();
       let playlist: string;
-      try { playlist = buildStoatPlaylist(segments); } catch (e: any) { return c.text(e.message || "Manifesto Stoat inválido", 500); }
+      try { playlist = buildStoatPlaylist(parts || []); } catch (e: any) { return c.text(e.message || "Manifesto Stoat inválido", 500); }
       const headers = new Headers({
         "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
         "Cache-Control": "private, no-store",
