@@ -19,12 +19,6 @@ Execute na pasta raiz da bridge:
 python .\bridge\import_existing_parts.py
 ```
 
-Se estiver com o PowerShell aberto dentro da pasta `bridge`:
-
-```powershell
-python .\import_existing_parts.py --db .\data\bridge.db --playlist-dir .\data\library
-```
-
 Para testar primeiro somente o filme já enviado (`e173bc17a27a`), use:
 
 ```powershell
