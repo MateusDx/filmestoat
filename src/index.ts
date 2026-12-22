@@ -3,7 +3,7 @@ import { cors } from "hono/cors";
 import { Cipher } from "@fyears/rclone-crypt";
 import { GoogleDrive } from "./gdrive";
 import { runSync } from "./sync";
-import { buildStoatPlaylist } from "./stoat";
+import { buildStoatPlaylist, getStoatAttachmentUrl } from "./stoat";
 import { cleanMediaTitle, cleanEpisodeTitle, searchTmdb, getTmdbDetails, getTvSeasonEpisodes, searchTmdbRemote, getTmdbImages } from "./tmdb";
 import { createDatabaseBackup, listDatabaseBackups, restoreDatabaseBackup } from "./backup";
 import { withPersistedVars } from "./config";
@@ -18,6 +18,7 @@ import {
   ensureAuthSchema,
   hashPassword,
   verifyPassword,
+  safeEqual,
   parsePolicy,
   randomHex,
   tooManyFailures,
@@ -36,8 +37,11 @@ type Bindings = {
   TMDB_API_KEY: string;
   GDRIVE_MEDIA_FOLDER_ID?: string;
   ADMIN_PASSWORD?: string;
+  INITIAL_ADMIN_PASSWORD?: string;
   SERVER_ID?: string;
   JELLYFIN_WEB_URL?: string;
+  /** Segredo compartilhado com a bridge para registrar manifestos HLS do Stoat. */
+  STOAT_INGEST_SECRET?: string;
   BRANDING_LOGO_FILE_ID?: string;
   PASSWORD_HASH_ITERATIONS?: string;
   DB: D1Database;
@@ -150,11 +154,11 @@ async function resolveLibrary(db: D1Database, idOrUuid: string | null | undefine
 async function resolveItem(db: D1Database, idOrUuid: string | null | undefined): Promise<any> {
   if (!idOrUuid) return null;
   const clean = idOrUuid.trim().replace(/-/g, "").toLowerCase();
-  let row = await db.prepare("SELECT * FROM Items WHERE Id = ? OR Uuid = ?").bind(idOrUuid, clean).first();
+  let row = await db.prepare("SELECT Items.*, (SELECT COUNT(*) FROM StoatParts WHERE StoatParts.ItemId = Items.Id) AS StoatPartCount, (SELECT COALESCE(SUM(Duration), 0) FROM StoatParts WHERE StoatParts.ItemId = Items.Id) AS StoatDuration FROM Items WHERE Id = ? OR Uuid = ?").bind(idOrUuid, clean).first();
   if (row) return row;
   const computed = toValidUuid(idOrUuid);
   if (computed !== clean) {
-    row = await db.prepare("SELECT * FROM Items WHERE Uuid = ?").bind(computed).first();
+    row = await db.prepare("SELECT Items.*, (SELECT COUNT(*) FROM StoatParts WHERE StoatParts.ItemId = Items.Id) AS StoatPartCount, (SELECT COALESCE(SUM(Duration), 0) FROM StoatParts WHERE StoatParts.ItemId = Items.Id) AS StoatDuration FROM Items WHERE Uuid = ?").bind(computed).first();
     if (row) return row;
   }
   return null;
@@ -236,10 +240,20 @@ async function ensureSchema(db: D1Database, env?: any) {
         Key TEXT PRIMARY KEY,
         Value TEXT
       )`),
-      db.prepare(`CREATE TABLE IF NOT EXISTS UserItemData (
+      db.prepare(`CREATE TABLE IF NOT EXISTS StoatParts (
+        ItemId TEXT NOT NULL,
+        PartNo INTEGER NOT NULL,
+        AttachmentId TEXT NOT NULL,
+        Filename TEXT,
+        Duration REAL NOT NULL DEFAULT 20.02,
+        Size INTEGER,
+        PRIMARY KEY (ItemId, PartNo)
+      )`),
+      db.prepare(`CREATE TABLE IF NOT EXISTS UserData (
         UserId TEXT NOT NULL,
         ItemId TEXT NOT NULL,
         PlaybackPositionTicks INTEGER DEFAULT 0,
+        PlayCount INTEGER DEFAULT 0,
         Played BOOLEAN DEFAULT 0,
         IsFavorite BOOLEAN DEFAULT 0,
         LastPlayedDate DATETIME,
@@ -250,11 +264,14 @@ async function ensureSchema(db: D1Database, env?: any) {
     const alters = [
       "ALTER TABLE Items ADD COLUMN Uuid TEXT",
       "CREATE INDEX IF NOT EXISTS idx_items_uuid ON Items(Uuid)",
+      "CREATE INDEX IF NOT EXISTS idx_stoatparts_item ON StoatParts(ItemId)",
       "ALTER TABLE Libraries ADD COLUMN Uuid TEXT",
+      "ALTER TABLE Libraries ADD COLUMN PrimaryImageFileId TEXT",
       "ALTER TABLE Libraries ADD COLUMN BackdropImageFileId TEXT",
       "CREATE INDEX IF NOT EXISTS idx_libraries_uuid ON Libraries(Uuid)",
       "ALTER TABLE Users ADD COLUMN Policy TEXT",
       "ALTER TABLE Users ADD COLUMN Configuration TEXT",
+      "ALTER TABLE UserData ADD COLUMN PlayCount INTEGER DEFAULT 0",
       // v1 criava Backups com outras colunas; o módulo de backup usa Name/DateCreated.
       "ALTER TABLE Backups ADD COLUMN Name TEXT",
       "ALTER TABLE Backups ADD COLUMN DateCreated TEXT",
@@ -282,28 +299,43 @@ async function ensureSchema(db: D1Database, env?: any) {
       }
     }
 
-    // Admin inicial: só é criado se ainda não existir, com senha padrão "admin"
-    // gravada com hash PBKDF2. Troque-a no primeiro acesso (Painel > Usuários).
-    const user: any = await db.prepare("SELECT Id, Password FROM Users WHERE Name = 'admin' OR Id = ? LIMIT 1").bind(DEFAULT_ADMIN_ID).first();
-    if (!user) {
-      const hashed = await hashPassword("admin", parseInt(env?.PASSWORD_HASH_ITERATIONS || "", 10) || undefined);
-      await db.prepare("INSERT INTO Users (Id, Name, Password) VALUES (?, ?, ?)")
-        .bind(DEFAULT_ADMIN_ID, "admin", hashed)
-        .run();
-      console.warn("[setup] Admin criado com a senha padrão 'admin'. Troque-a imediatamente.");
-    } else if (!user.Password) {
-      const hashed = await hashPassword("admin", parseInt(env?.PASSWORD_HASH_ITERATIONS || "", 10) || undefined);
-      await db.prepare("UPDATE Users SET Password = ? WHERE Id = ?").bind(hashed, user.Id).run();
-    }
     schemaReady = true;
   } catch (e) {
     console.error("ensureSchema error:", e);
   }
 }
 
+// O bootstrap do administrador é independente do schema: se o secret for
+// cadastrado depois da primeira requisição, ele ainda será aplicado neste isolate.
+let adminBootstrapDone = false;
+async function ensureInitialAdmin(db: D1Database, env?: any) {
+  const password = String(env?.INITIAL_ADMIN_PASSWORD || "");
+  if (adminBootstrapDone || password.length < 16) return;
+  try {
+    const user: any = await db.prepare(
+      "SELECT Id, Password FROM Users WHERE Name = 'admin' COLLATE NOCASE OR Id = ? LIMIT 1"
+    ).bind(DEFAULT_ADMIN_ID).first();
+    const hashed = await hashPassword(password, parseInt(env?.PASSWORD_HASH_ITERATIONS || "", 10) || undefined);
+    if (!user) {
+      await db.prepare("INSERT OR IGNORE INTO Users (Id, Name, Password) VALUES (?, 'admin', ?)")
+        .bind(DEFAULT_ADMIN_ID, hashed).run();
+      console.warn("[setup] Bootstrap do administrador inicial verificado.");
+    } else if (!user.Password) {
+      await db.prepare("UPDATE Users SET Password = ? WHERE Id = ? AND (Password IS NULL OR Password = '')")
+        .bind(hashed, user.Id).run();
+      console.warn("[setup] Senha inicial definida para a conta admin sem senha.");
+    }
+    // Nunca substitui uma senha já configurada. Evita consultar o D1 a cada request.
+    adminBootstrapDone = true;
+  } catch (e) {
+    console.error("[setup] Falha ao verificar o bootstrap do administrador:", e);
+  }
+}
+
 app.use("*", async (c, next) => {
-  if (c.env?.DB && !schemaReady) {
-    await ensureSchema(c.env.DB, c.env);
+  if (c.env?.DB) {
+    if (!schemaReady) await ensureSchema(c.env.DB, c.env);
+    if (schemaReady) await ensureInitialAdmin(c.env.DB, c.env);
   }
   await next();
 });
@@ -327,6 +359,9 @@ export function classifyRoute(method: string, rawPath: string): Access {
   if (p === "/" || p === "/web" || p.startsWith("/web/")) return "anon";
   if (read && (p === "/oauth" || p === "/token" || p === "/generator")) return "anon";
   if (m === "POST" && p === "/api/oauth/exchange") return "anon";
+  // Endpoint de ingestão da bridge: autenticação própria por segredo compartilhado.
+  if (m === "POST" && p === "/internal/stoat/ingest") return "anon";
+  if (read && p === "/internal/stoat/catalog") return "anon";
   if (p === "/system/ping") return "anon";
   if (read && (
     p === "/system/info/public" ||
@@ -1533,7 +1568,7 @@ const handleDeleteUser = async (c: any) => {
   await deleteUserSessions(c.env.DB, user.Id);
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM Users WHERE Id = ?").bind(user.Id),
-    c.env.DB.prepare("DELETE FROM UserItemData WHERE UserId = ?").bind(toValidUuid(user.Id)),
+    c.env.DB.prepare("DELETE FROM UserData WHERE UserId = ?").bind(toValidUuid(user.Id)),
   ]);
   return c.body(null, 204);
 };
@@ -1564,7 +1599,7 @@ const handlePlayingProgress = async (c: any) => {
       const item = await resolveItem(c.env.DB, rawItemId);
       const dbId = item ? item.Id : rawItemId;
       await c.env.DB.prepare(
-        "INSERT INTO UserItemData (UserId, ItemId, PlaybackPositionTicks, Played, LastPlayedDate) VALUES (?, ?, ?, 0, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = excluded.PlaybackPositionTicks, LastPlayedDate = excluded.LastPlayedDate"
+        "INSERT INTO UserData (UserId, ItemId, PlaybackPositionTicks, Played, LastPlayedDate) VALUES (?, ?, ?, 0, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = excluded.PlaybackPositionTicks, LastPlayedDate = excluded.LastPlayedDate"
       ).bind(userId, dbId, positionTicks).run();
     }
   } catch (e) {}
@@ -1581,17 +1616,25 @@ const handlePlayingStopped = async (c: any) => {
     let played = 0;
     if (rawItemId) {
       const item: any = await resolveItem(c.env.DB, rawItemId);
-      if (item && item.MediaInfo) {
-        try {
-          const info = JSON.parse(item.MediaInfo);
-          const dur = info.format?.duration ? parseFloat(info.format.duration) * 10000000 : 0;
-          if (dur > 0 && positionTicks / dur > 0.9) played = 1;
-        } catch (e) {}
+      if (item) {
+        // Stoat imports may not include FFprobe MediaInfo. In that case use
+        // the exact duration aggregated from StoatParts instead of a zero duration.
+        let durationTicks = Number(item.StoatDuration || 0) * 10000000;
+        if (item.MediaInfo) {
+          try {
+            const info = JSON.parse(item.MediaInfo);
+            const mediaInfoDuration = info.format?.duration
+              ? parseFloat(info.format.duration) * 10000000
+              : 0;
+            if (mediaInfoDuration > 0) durationTicks = mediaInfoDuration;
+          } catch (e) {}
+        }
+        if (durationTicks > 0 && Number(positionTicks) / durationTicks > 0.9) played = 1;
       }
       const dbId = item ? item.Id : rawItemId;
       await c.env.DB.prepare(
-        "INSERT INTO UserItemData (UserId, ItemId, PlaybackPositionTicks, Played, LastPlayedDate) VALUES (?, ?, ?, ?, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = excluded.PlaybackPositionTicks, Played = excluded.Played, LastPlayedDate = excluded.LastPlayedDate"
-      ).bind(userId, dbId, played ? 0 : positionTicks, played).run();
+        "INSERT INTO UserData (UserId, ItemId, PlaybackPositionTicks, Played, PlayCount, LastPlayedDate) VALUES (?, ?, ?, ?, ?, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = CASE WHEN UserData.Played = 1 OR excluded.Played = 1 THEN 0 ELSE excluded.PlaybackPositionTicks END, PlayCount = UserData.PlayCount + CASE WHEN excluded.Played = 1 AND UserData.Played = 0 THEN 1 ELSE 0 END, Played = MAX(UserData.Played, excluded.Played), LastPlayedDate = excluded.LastPlayedDate"
+      ).bind(userId, dbId, played ? 0 : positionTicks, played, played ? 1 : 0).run();
     }
   } catch (e) {}
   return new Response(null, { status: 204 });
@@ -1611,14 +1654,14 @@ app.post("/Users/:userId/PlayingItems/:itemId", (c) => new Response(null, { stat
 app.post("/users/:userId/playingitems/:itemId", (c) => new Response(null, { status: 204 }));
 app.post("/Users/:userId/PlayingItems/:itemId/Progress", async (c) => {
   try {
-    const userId = toValidUuid(c.req.param("userId"));
+    const userId = currentUserId(c);
     const rawItemId = c.req.param("itemId");
     const pos = parseInt(c.req.query("positionTicks") || c.req.query("PositionTicks") || "0");
     if (rawItemId && pos > 0) {
       const item = await resolveItem(c.env.DB, rawItemId);
       const dbId = item ? item.Id : rawItemId;
       await c.env.DB.prepare(
-        "INSERT INTO UserItemData (UserId, ItemId, PlaybackPositionTicks, Played, LastPlayedDate) VALUES (?, ?, ?, 0, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = excluded.PlaybackPositionTicks, LastPlayedDate = excluded.LastPlayedDate"
+        "INSERT INTO UserData (UserId, ItemId, PlaybackPositionTicks, Played, LastPlayedDate) VALUES (?, ?, ?, 0, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = excluded.PlaybackPositionTicks, LastPlayedDate = excluded.LastPlayedDate"
       ).bind(userId, dbId, pos).run();
     }
   } catch (e) {}
@@ -1628,14 +1671,14 @@ app.delete("/Users/:userId/PlayingItems/:itemId", (c) => new Response(null, { st
 app.delete("/users/:userId/playingitems/:itemId", (c) => new Response(null, { status: 204 }));
 
 const handlePlayedItem = async (c: any) => {
-  const userId = toValidUuid(c.req.param("userId"));
+  const userId = currentUserId(c);
   const rawItemId = c.req.param("itemId");
   const item = await resolveItem(c.env.DB, rawItemId);
   const dbId = item ? item.Id : rawItemId;
   const uuidId = item ? (item.Uuid || toValidUuid(item.Id)) : toValidUuid(rawItemId);
   try {
     await c.env.DB.prepare(
-      "INSERT INTO UserItemData (UserId, ItemId, PlaybackPositionTicks, Played, LastPlayedDate) VALUES (?, ?, 0, 1, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = 0, Played = 1, LastPlayedDate = excluded.LastPlayedDate"
+      "INSERT INTO UserData (UserId, ItemId, PlaybackPositionTicks, Played, PlayCount, LastPlayedDate) VALUES (?, ?, 0, 1, 1, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = 0, PlayCount = CASE WHEN UserData.Played = 0 THEN UserData.PlayCount + 1 ELSE UserData.PlayCount END, Played = 1, LastPlayedDate = excluded.LastPlayedDate"
     ).bind(userId, dbId).run();
   } catch (e) {}
   return c.json({
@@ -1652,14 +1695,14 @@ app.post("/Users/:userId/PlayedItems/:itemId", handlePlayedItem);
 app.post("/users/:userId/playeditems/:itemId", handlePlayedItem);
 
 const handleUnplayedItem = async (c: any) => {
-  const userId = toValidUuid(c.req.param("userId"));
+  const userId = currentUserId(c);
   const rawItemId = c.req.param("itemId");
   const item = await resolveItem(c.env.DB, rawItemId);
   const dbId = item ? item.Id : rawItemId;
   const uuidId = item ? (item.Uuid || toValidUuid(item.Id)) : toValidUuid(rawItemId);
   try {
     await c.env.DB.prepare(
-      "INSERT INTO UserItemData (UserId, ItemId, PlaybackPositionTicks, Played, LastPlayedDate) VALUES (?, ?, 0, 0, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = 0, Played = 0, LastPlayedDate = excluded.LastPlayedDate"
+      "INSERT INTO UserData (UserId, ItemId, PlaybackPositionTicks, Played, PlayCount, LastPlayedDate) VALUES (?, ?, 0, 0, 0, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET PlaybackPositionTicks = 0, Played = 0, PlayCount = 0, LastPlayedDate = excluded.LastPlayedDate"
     ).bind(userId, dbId).run();
   } catch (e) {}
   return c.json({
@@ -1676,14 +1719,14 @@ app.delete("/Users/:userId/PlayedItems/:itemId", handleUnplayedItem);
 app.delete("/users/:userId/playeditems/:itemId", handleUnplayedItem);
 
 const handleFavoriteItem = async (c: any) => {
-  const userId = toValidUuid(c.req.param("userId"));
+  const userId = currentUserId(c);
   const rawItemId = c.req.param("itemId");
   const item = await resolveItem(c.env.DB, rawItemId);
   const dbId = item ? item.Id : rawItemId;
   const uuidId = item ? (item.Uuid || toValidUuid(item.Id)) : toValidUuid(rawItemId);
   try {
     await c.env.DB.prepare(
-      "INSERT INTO UserItemData (UserId, ItemId, PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate) VALUES (?, ?, 0, 0, 1, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET IsFavorite = 1"
+      "INSERT INTO UserData (UserId, ItemId, PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate) VALUES (?, ?, 0, 0, 1, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET IsFavorite = 1"
     ).bind(userId, dbId).run();
   } catch (e) {}
   return c.json({
@@ -1699,14 +1742,14 @@ app.post("/Users/:userId/FavoriteItems/:itemId", handleFavoriteItem);
 app.post("/users/:userId/favoriteitems/:itemId", handleFavoriteItem);
 
 const handleUnfavoriteItem = async (c: any) => {
-  const userId = toValidUuid(c.req.param("userId"));
+  const userId = currentUserId(c);
   const rawItemId = c.req.param("itemId");
   const item = await resolveItem(c.env.DB, rawItemId);
   const dbId = item ? item.Id : rawItemId;
   const uuidId = item ? (item.Uuid || toValidUuid(item.Id)) : toValidUuid(rawItemId);
   try {
     await c.env.DB.prepare(
-      "INSERT INTO UserItemData (UserId, ItemId, PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate) VALUES (?, ?, 0, 0, 0, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET IsFavorite = 0"
+      "INSERT INTO UserData (UserId, ItemId, PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate) VALUES (?, ?, 0, 0, 0, datetime('now')) ON CONFLICT(UserId, ItemId) DO UPDATE SET IsFavorite = 0"
     ).bind(userId, dbId).run();
   } catch (e) {}
   return c.json({
@@ -2298,11 +2341,10 @@ app.get("/Backup/:fileId", async (c) => {
 
 // 3.1. Views (Bibliotecas: Series-Dub, etc)
 const handleUserViews = async (c: any) => {
-  const rawUserId = c.req.param("userId") || c.req.query("userId") || c.req.query("UserId");
-  const userId = toValidUuid(rawUserId);
+  const userId = currentUserId(c);
   let enabledFolders: string[] | null = null;
   try {
-    const user: any = await c.env.DB.prepare("SELECT Policy FROM Users WHERE Id = ? OR Id = ?").bind(rawUserId, userId).first();
+    const user: any = await c.env.DB.prepare("SELECT Policy FROM Users WHERE Id = ?").bind(userId).first();
     if (user && user.Policy) {
       const pol = JSON.parse(user.Policy);
       if (pol.EnableAllFolders === false && Array.isArray(pol.EnabledFolders)) {
@@ -2344,20 +2386,17 @@ app.get("/Users/:userId/views", handleUserViews);
 app.get("/users/:userId/Views", handleUserViews);
 
 const handleUserViewsGeneral = async (c: any) => {
-  const rawUserId = c.req.query("userId") || c.req.query("UserId");
-  const userId = rawUserId ? toValidUuid(rawUserId) : null;
+  const userId = currentUserId(c);
   let enabledFolders: string[] | null = null;
-  if (userId) {
-    try {
-      const user: any = await c.env.DB.prepare("SELECT Policy FROM Users WHERE Id = ? OR Id = ?").bind(rawUserId, userId).first();
-      if (user && user.Policy) {
-        const pol = JSON.parse(user.Policy);
-        if (pol.EnableAllFolders === false && Array.isArray(pol.EnabledFolders)) {
-          enabledFolders = pol.EnabledFolders;
-        }
+  try {
+    const user: any = await c.env.DB.prepare("SELECT Policy FROM Users WHERE Id = ?").bind(userId).first();
+    if (user && user.Policy) {
+      const pol = JSON.parse(user.Policy);
+      if (pol.EnableAllFolders === false && Array.isArray(pol.EnabledFolders)) {
+        enabledFolders = pol.EnabledFolders;
       }
-    } catch (e) {}
-  }
+    }
+  } catch (e) {}
 
   let { results } = await c.env.DB.prepare("SELECT * FROM Libraries").all();
   if (enabledFolders) {
@@ -2443,7 +2482,7 @@ app.get("/users/:userId/items/:itemId/intros", (c) =>
   c.json({ Items: [], TotalRecordCount: 0, StartIndex: 0 }),
 );
 
-async function fetchUserItemDataMap(db: any, userId: string, itemIds: string[]): Promise<Map<string, any>> {
+async function fetchUserDataMap(db: any, userId: string, itemIds: string[]): Promise<Map<string, any>> {
   const map = new Map<string, any>();
   if (!itemIds || itemIds.length === 0) return map;
   for (let i = 0; i < itemIds.length; i += 50) {
@@ -2451,28 +2490,48 @@ async function fetchUserItemDataMap(db: any, userId: string, itemIds: string[]):
     const placeholders = chunk.map(() => "?").join(",");
     try {
       const { results } = await db.prepare(
-        `SELECT ItemId, PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate FROM UserItemData WHERE UserId = ? AND ItemId IN (${placeholders})`
+        `SELECT ItemId, PlaybackPositionTicks, PlayCount, Played, IsFavorite, LastPlayedDate FROM UserData WHERE UserId = ? AND ItemId IN (${placeholders})`
       ).bind(userId, ...chunk).all();
       for (const r of (results || [])) {
         map.set(r.ItemId, r);
       }
     } catch (e) {
-      console.error("fetchUserItemDataMap error:", e);
+      console.error("fetchUserDataMap error:", e);
     }
   }
   return map;
 }
 
+async function fetchStoatPartCounts(db: any, rows: any[]): Promise<void> {
+  if (!rows || rows.length === 0) return;
+  const ids = [...new Set(rows.map((r: any) => String(r.Id || "")).filter(Boolean))];
+  for (let i = 0; i < ids.length; i += 50) {
+    const chunk = ids.slice(i, i + 50);
+    const placeholders = chunk.map(() => "?").join(",");
+    const { results } = await db.prepare(
+      `SELECT ItemId, COUNT(*) AS PartCount, COALESCE(SUM(Duration), 0) AS TotalDuration
+       FROM StoatParts WHERE ItemId IN (${placeholders}) GROUP BY ItemId`
+    ).bind(...chunk).all();
+    const byId = new Map((results || []).map((r: any) => [r.ItemId, r]));
+    for (const row of rows) {
+      const found: any = byId.get(String(row.Id || ""));
+      row.StoatPartCount = found?.PartCount || 0;
+      row.StoatDuration = found?.TotalDuration || 0;
+    }
+  }
+}
+
 function buildUserData(itemId: string, dataRow: any, runTimeTicks?: number) {
   const ticks = dataRow?.PlaybackPositionTicks || 0;
   const played = !!dataRow?.Played;
+  const playCount = Number(dataRow?.PlayCount ?? (played ? 1 : 0));
   const playedPct = (runTimeTicks && runTimeTicks > 0)
     ? Math.min(100, Math.round((ticks / runTimeTicks) * 1000) / 10)
     : (played ? 100 : 0);
 
   return {
     PlaybackPositionTicks: ticks,
-    PlayCount: played ? 1 : 0,
+    PlayCount: Number.isFinite(playCount) ? playCount : (played ? 1 : 0),
     IsFavorite: !!dataRow?.IsFavorite,
     Played: played,
     PlayedPercentage: playedPct,
@@ -2506,6 +2565,9 @@ const parseMediaInfo = (row: any) => {
   const isVideo = row.Type === "Movie" || row.Type === "Episode";
   const isAudio = row.Type === "Audio";
   let RunTimeTicks = isAudio ? 1800000000 : 30000000000;
+  if (!isAudio && Number(row?.StoatDuration) > 0) {
+    RunTimeTicks = Math.round(Number(row.StoatDuration) * 10000000);
+  }
   let Width = isAudio ? 0 : 1920;
   let Height = isAudio ? 0 : 1080;
   let MediaStreams: any[] = [];
@@ -2814,7 +2876,7 @@ const parseMediaInfo = (row: any) => {
 // Home Screen & Latest & Search Handlers
 const handleResume = async (c: any) => {
   try {
-    const userId = c.req.param("userId") || c.req.query("userId") || currentUserId(c);
+    const userId = currentUserId(c);
     const mediaTypes = c.req.query("mediaTypes") || c.req.query("MediaTypes");
     let typeFilter = "AND i.Type IN ('Movie', 'Episode')";
     if (mediaTypes) {
@@ -2833,7 +2895,7 @@ const handleResume = async (c: any) => {
              MAX(u.IsFavorite) as IsFavorite, 
              MAX(u.LastPlayedDate) as LastPlayedDate, 
              i.* 
-      FROM UserItemData u 
+      FROM UserData u 
       JOIN Items i ON (u.ItemId = i.Id OR u.ItemId = i.Uuid)
       WHERE u.UserId = ? AND u.Played = 0 AND u.PlaybackPositionTicks > 0 ${typeFilter}
       GROUP BY i.Id
@@ -2926,7 +2988,7 @@ app.get("/Users/:userId/Items/Resume", handleResume);
 app.get("/users/:userId/items/resume", handleResume);
 
 const handleLatestItems = async (c: any) => {
-  const userId = c.req.param("userId") || c.req.query("userId") || currentUserId(c);
+  const userId = currentUserId(c);
   let parentId = c.req.query("parentId") || c.req.query("ParentId");
   const limit = parseInt(c.req.query("limit") || c.req.query("Limit") || "16");
   const types = getQueryArray(c, "includeItemTypes");
@@ -2964,8 +3026,9 @@ const handleLatestItems = async (c: any) => {
   params.push(limit);
 
   const { results } = await c.env.DB.prepare(sql).bind(...params).all();
+  await fetchStoatPartCounts(c.env.DB, results);
   const itemIds = results.map((r: any) => r.Id);
-  const userDataMap = await fetchUserItemDataMap(c.env.DB, userId, itemIds);
+  const userDataMap = await fetchUserDataMap(c.env.DB, userId, itemIds);
 
   const items = results.map((row: any) => {
     const isVideo = row.Type === "Movie" || row.Type === "Episode";
@@ -3151,16 +3214,19 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
   const mediaId = requestedId || row.Uuid || toValidUuid(row.Id);
   // Como no Jellyfin, a URL leva o token (players como Chromecast/ExoPlayer não mandam cabeçalho).
   const keyParam = apiKey ? `api_key=${encodeURIComponent(apiKey)}` : "";
-  const directUrl = isAudio
-    ? `/Audio/${mediaId}/stream.${container}?Static=true&mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`
-    : `/Videos/${mediaId}/stream.${container}?Static=true&mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`;
+  const hasStoatHls = isVideo && Number(row.StoatPartCount || 0) > 0;
+  const directUrl = hasStoatHls
+    ? `/Videos/${mediaId}/main.m3u8?mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`
+    : isAudio
+      ? `/Audio/${mediaId}/stream.${container}?Static=true&mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`
+      : `/Videos/${mediaId}/stream.${container}?Static=true&mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`;
 
   return {
-    Protocol: "File",
+    Protocol: hasStoatHls ? "Http" : "File",
     Id: mediaId,
-    Path: `/media/${row.Name}`,
+    Path: hasStoatHls ? directUrl : `/media/${row.Name}`,
     Type: "Default",
-    Container: container,
+    Container: hasStoatHls ? "m3u8" : container,
     Size: row.Size || 100000000,
     Name: row.Name,
     IsRemote: false,
@@ -3179,7 +3245,7 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
     RequiresOpening: false,
     RequiresClosing: false,
     RequiresLooping: false,
-    SupportsProbing: true,
+    SupportsProbing: !hasStoatHls,
     VideoType: isVideo ? "VideoFile" : undefined,
     MediaStreams: parsed.MediaStreams,
     MediaAttachments: [],
@@ -3189,14 +3255,14 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
     TranscodingSubProtocol: "http",
     DefaultAudioStreamIndex: defaultAudioIdx,
     DefaultSubtitleStreamIndex: -1,
-    HasSegments: false,
+    HasSegments: hasStoatHls,
     DirectStreamUrl: directUrl,
   };
 }
 
 // Helper to get Item by Id from DB
 const getItemById = async (c: any, itemId: string) => {
-  const userId = c.req.param("userId") || c.req.query("userId") || currentUserId(c);
+  const userId = currentUserId(c);
   
   // 1. Check if Library (by Id or Uuid)
   const lib = await resolveLibrary(c.env.DB, itemId);
@@ -3358,7 +3424,7 @@ const getItemById = async (c: any, itemId: string) => {
   let userItemData: any = null;
   try {
     userItemData = await c.env.DB.prepare(
-      "SELECT PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate FROM UserItemData WHERE UserId = ? AND (ItemId = ? OR ItemId = ?)"
+      "SELECT PlaybackPositionTicks, PlayCount, Played, IsFavorite, LastPlayedDate FROM UserData WHERE UserId = ? AND (ItemId = ? OR ItemId = ?)"
     ).bind(userId, row.Id, itemUuid).first();
   } catch (e) {}
 
@@ -3877,7 +3943,7 @@ app.post("/Items/:itemId/RemoteImages/Download", async (c) => {
 });
 
 const itemsHandler = async (c: any) => {
-  const userId = c.req.param("userId") || c.req.query("userId") || c.req.query("UserId") || currentUserId(c);
+  const userId = currentUserId(c);
   let parentId = c.req.query("parentId") || c.req.query("ParentId");
   const ids = c.req.query("ids") || c.req.query("Ids");
   const includeItemTypes = getQueryArray(c, "includeItemTypes");
@@ -3990,8 +4056,9 @@ const itemsHandler = async (c: any) => {
       const placeholders = excludeItemTypes.map(() => "?").join(",");
       sql += ` AND Type NOT IN (${placeholders})`;
       bindParams.push(...excludeItemTypes);
-    } else if (realParentId.startsWith("view_")) {
-      // Library root: only show Movie, Series, Audio (never loose Season or Episode)
+    } else if (parentLib || realParentId.startsWith("view_")) {
+      // Library root (including Stoat virtual libraries): only show top-level
+      // Movie, Series and Audio. Seasons and episodes appear inside their series.
       sql += " AND Type IN ('Movie', 'Series', 'Audio')";
     }
     
@@ -4067,7 +4134,10 @@ const itemsHandler = async (c: any) => {
   }
 
   // --- FALLBACK GOOGLE DRIVE ---
-  if (results.length === 0 && parentId && !parentId.startsWith("album_") && !parentId.startsWith("view_") && !parentId.startsWith("artist_") && !parentId.startsWith("genre_")) {
+  // Bibliotecas Stoat usam FolderId virtual (ex.: stoat_filme/stoat_serie), nunca IDs do Drive.
+  const stoatLibraryRoot = parentId ? await resolveLibrary(c.env.DB, parentId) : null;
+  const isStoatLibraryRoot = !!stoatLibraryRoot && String(stoatLibraryRoot.FolderId || "").startsWith("stoat_");
+  if (results.length === 0 && parentId && !isStoatLibraryRoot && !parentId.startsWith("album_") && !parentId.startsWith("view_") && !parentId.startsWith("artist_") && !parentId.startsWith("genre_")) {
     try {
       let driveFolderId = parentId;
       const maybeLib = await resolveLibrary(c.env.DB, parentId);
@@ -4127,8 +4197,9 @@ const itemsHandler = async (c: any) => {
   }
   // -----------------------------
 
+  await fetchStoatPartCounts(c.env.DB, results);
   const itemIds = results.map((r: any) => r.Id);
-  const userDataMap = await fetchUserItemDataMap(c.env.DB, userId, itemIds);
+  const userDataMap = await fetchUserDataMap(c.env.DB, userId, itemIds);
 
   const jellyfinItems: any[] = [];
   const groupedItemsMap = new Map<string, any>();
@@ -4285,7 +4356,7 @@ app.get("/Shows/:itemId/Seasons", handleShowsSeasons);
 app.get("/shows/:itemId/seasons", handleShowsSeasons);
 
 const handleShowsEpisodes = async (c: any) => {
-  const userId = c.req.param("userId") || c.req.query("userId") || c.req.query("UserId") || currentUserId(c);
+  const userId = currentUserId(c);
   const itemId = c.req.param("itemId"); // series id or season id
   const rawSeasonId = c.req.query("seasonId") || c.req.query("SeasonId");
 
@@ -4357,8 +4428,9 @@ const handleShowsEpisodes = async (c: any) => {
     }
   }
 
+  await fetchStoatPartCounts(c.env.DB, results);
   const itemIds = results.map((r: any) => r.Id);
-  const userDataMap = await fetchUserItemDataMap(c.env.DB, userId, itemIds);
+  const userDataMap = await fetchUserDataMap(c.env.DB, userId, itemIds);
 
   const seriesYear = series?.ProductionYear || 2024;
   const seriesPremiere = series?.PremiereDate || `${seriesYear}-01-01T00:00:00.0000000Z`;
@@ -4760,7 +4832,7 @@ app.post("/items/remotesearch/apply/:itemId", handleRemoteSearchApply);
 
 // Shows NextUp endpoint
 const handleNextUp = async (c: any) => {
-  const userId = c.req.param("userId") || c.req.query("userId") || c.req.query("UserId") || currentUserId(c);
+  const userId = currentUserId(c);
   const rawSeriesId = c.req.query("seriesId") || c.req.query("SeriesId");
   let series: any = null;
   let seriesId = rawSeriesId;
@@ -4783,8 +4855,8 @@ const handleNextUp = async (c: any) => {
       ) as rn
       FROM Items 
       WHERE Type = 'Episode' 
-        AND Id NOT IN (SELECT ItemId FROM UserItemData WHERE UserId = ? AND Played = 1) 
-        AND COALESCE(Uuid,'') NOT IN (SELECT ItemId FROM UserItemData WHERE UserId = ? AND Played = 1)
+        AND Id NOT IN (SELECT ItemId FROM UserData WHERE UserId = ? AND Played = 1) 
+        AND COALESCE(Uuid,'') NOT IN (SELECT ItemId FROM UserData WHERE UserId = ? AND Played = 1)
   `;
   const params: any[] = [userId, userId];
   if (seriesId) {
@@ -4794,8 +4866,9 @@ const handleNextUp = async (c: any) => {
   sql += ") WHERE rn = 1 ORDER BY DateCreated DESC LIMIT 10";
   const { results } = await c.env.DB.prepare(sql).bind(...params).all();
 
+  await fetchStoatPartCounts(c.env.DB, results);
   const itemIds = results.map((r: any) => r.Id);
-  const userDataMap = await fetchUserItemDataMap(c.env.DB, userId, itemIds);
+  const userDataMap = await fetchUserDataMap(c.env.DB, userId, itemIds);
 
   const seriesCache = new Map<string, any>();
   if (series) seriesCache.set(series.Id, series);
@@ -4920,6 +4993,7 @@ const handlePlaybackInfo = async (c: any) => {
       allRows = siblings.results;
     }
   }
+  await fetchStoatPartCounts(c.env.DB, allRows);
 
   const mediaSources = allRows.map((r: any) => {
     const p = parseMediaInfo(r);
@@ -4962,6 +5036,165 @@ app.all("/videos/:itemId/subtitles/:index/*", handleSubtitles);
 app.all("/Videos/:itemId/Subtitles*", handleSubtitles);
 app.all("/videos/:itemId/subtitles*", handleSubtitles);
 
+
+const isStoatBridgeAuthorized = (c: any): boolean => {
+  const configuredSecret = String(c.env.STOAT_INGEST_SECRET || "").trim();
+  const authorization = c.req.header("Authorization") || "";
+  const suppliedSecret = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  return !!configuredSecret && !!suppliedSecret && safeEqual(suppliedSecret, configuredSecret);
+};
+
+ // Ingestão segura do manifesto HLS publicado pela bridge local no Stoat.
+ // O segredo é independente da sessão Jellyfin e nunca é devolvido pela API.
+ app.post("/internal/stoat/ingest", async (c) => {
+   if (!isStoatBridgeAuthorized(c)) return c.json({ error: "Unauthorized" }, 401);
+
+   const body: any = await c.req.json().catch(() => null);
+   if (!body || typeof body !== "object") return c.json({ error: "JSON inválido" }, 400);
+   let rawItemId = String(body.itemId || body.ItemId || "").trim();
+   const rawSegments = body.segments || body.Segments;
+   if (!Array.isArray(rawSegments) || rawSegments.length === 0 || rawSegments.length > 5000) {
+     return c.json({ error: "Informe uma lista válida de segmentos." }, 400);
+   }
+
+   const segments: Array<{ attachmentId: string; duration: number }> = [];
+   let totalDuration = 0;
+   try {
+     for (const entry of rawSegments) {
+       const attachmentId = String(entry?.attachmentId || entry?.AttachmentId || entry?.id || "").trim();
+       const duration = Number(entry?.duration ?? entry?.Duration);
+       getStoatAttachmentUrl(attachmentId);
+       if (!Number.isFinite(duration) || duration <= 0 || duration > 3600) throw new Error("Duração de segmento inválida.");
+       segments.push({ attachmentId, duration });
+       totalDuration += duration;
+     }
+   } catch (e: any) {
+     return c.json({ error: e.message || "Segmentos inválidos." }, 400);
+   }
+
+   let item = rawItemId ? await resolveItem(c.env.DB, rawItemId) : null;
+   if (!item && body.createIfMissing === true) {
+     const mediaId = String(body.mediaId || "").trim();
+     const title = String(body.title || body.Name || "").trim();
+     const kind = String(body.kind || body.Type || "Filme").trim().toLowerCase();
+     if (!mediaId || !/^[A-Za-z0-9_-]{1,80}$/.test(mediaId) || !title || title.length > 300) {
+       return c.json({ error: "Para criar item, informe mediaId e title válidos." }, 400);
+     }
+     if (["filme", "movie", "movies"].includes(kind)) {
+       // Reutiliza a biblioteca Filme já existente; só cria uma virtual Stoat se não houver.
+       const existingLibrary: any = await c.env.DB.prepare(
+         "SELECT Id FROM Libraries WHERE LOWER(Name) = 'filme' ORDER BY CASE WHEN Id = 'filme' THEN 0 ELSE 1 END LIMIT 1"
+       ).first();
+       const libraryId = String(existingLibrary?.Id || "stoat_library_filmes");
+       rawItemId = rawItemId || ("stoat_movie_" + mediaId);
+       if (!existingLibrary) {
+         await c.env.DB.prepare(
+           "INSERT OR IGNORE INTO Libraries (Id, Name, FolderId, CollectionType, Uuid) VALUES (?, 'Filme', 'stoat://filmes', 'movies', ?)"
+         ).bind(libraryId, toValidUuid(libraryId)).run();
+       }
+       await c.env.DB.prepare(
+         "INSERT OR IGNORE INTO Items (Id, LibraryId, Type, Name, Uuid) VALUES (?, ?, 'Movie', ?, ?)"
+       ).bind(rawItemId, libraryId, title, toValidUuid(rawItemId)).run();
+       item = await resolveItem(c.env.DB, rawItemId);
+     } else if (["série", "serie", "series", "episode", "episódio", "episodio"].includes(kind)) {
+       const seriesTitle = String(body.seriesTitle || "").trim();
+       const episodeTitle = String(body.episodeTitle || title).trim();
+       const seasonNumber = Number(body.seasonNumber ?? 1);
+       const episodeNumber = Number(body.episodeNumber);
+       if (!seriesTitle || seriesTitle.length > 300 || !Number.isInteger(seasonNumber) || seasonNumber < 1 || seasonNumber > 999 || !Number.isInteger(episodeNumber) || episodeNumber < 1 || episodeNumber > 999) {
+         return c.json({ error: "Para criar episódio, informe seriesTitle, seasonNumber e episodeNumber válidos." }, 422);
+       }
+       // Reutiliza a biblioteca Série já existente; não cria uma categoria duplicada.
+       const existingLibrary: any = await c.env.DB.prepare(
+         "SELECT Id FROM Libraries WHERE LOWER(Name) IN ('série', 'serie') ORDER BY CASE WHEN Id = 'serie' THEN 0 ELSE 1 END LIMIT 1"
+       ).first();
+       const libraryId = String(existingLibrary?.Id || "stoat_library_series");
+       const seriesId = "stoat_series_" + toValidUuid("stoat_series:" + seriesTitle);
+       const seasonId = "stoat_season_" + toValidUuid(seriesId + ":" + seasonNumber);
+       rawItemId = rawItemId || ("stoat_episode_" + mediaId);
+       if (!existingLibrary) {
+         await c.env.DB.prepare(
+           "INSERT OR IGNORE INTO Libraries (Id, Name, FolderId, CollectionType, Uuid) VALUES (?, 'Série', 'stoat://series', 'tvshows', ?)"
+         ).bind(libraryId, toValidUuid(libraryId)).run();
+       }
+       await c.env.DB.batch([
+         c.env.DB.prepare(
+           "INSERT OR IGNORE INTO Items (Id, LibraryId, Type, Name, Uuid) VALUES (?, ?, 'Series', ?, ?)"
+         ).bind(seriesId, libraryId, seriesTitle, toValidUuid(seriesId)),
+         c.env.DB.prepare(
+           "INSERT OR IGNORE INTO Items (Id, ParentId, LibraryId, Type, Name, IndexNumber, Uuid) VALUES (?, ?, ?, 'Season', ?, ?, ?)"
+         ).bind(seasonId, seriesId, libraryId, "Temporada " + seasonNumber, seasonNumber, toValidUuid(seasonId)),
+         c.env.DB.prepare(
+           "INSERT OR IGNORE INTO Items (Id, ParentId, LibraryId, Type, Name, IndexNumber, ParentIndexNumber, Uuid) VALUES (?, ?, ?, 'Episode', ?, ?, ?, ?)"
+         ).bind(rawItemId, seasonId, libraryId, episodeTitle, episodeNumber, seasonNumber, toValidUuid(rawItemId)),
+       ]);
+       item = await resolveItem(c.env.DB, rawItemId);
+     } else {
+       return c.json({ error: "Tipo inválido para criação automática. Use Filme ou Série." }, 422);
+     }
+   }
+   if (!item || !["Movie", "Episode"].includes(String(item.Type))) {
+     return c.json({ error: "Filme ou episódio não encontrado. Sincronize a biblioteca ou habilite createIfMissing para um filme." }, 404);
+   }
+
+   const duration = Number(body.durationSeconds ?? body.DurationSeconds ?? totalDuration);
+   const rawSizeBytes = Number(body.sizeBytes ?? body.SizeBytes ?? 0);
+   const sizeBytes = Number.isFinite(rawSizeBytes) ? Math.max(0, rawSizeBytes) : 0;
+   const mediaInfo = body.mediaInfo ?? body.MediaInfo ?? null;
+   if (!Number.isFinite(duration) || duration <= 0 || duration > 24 * 60 * 60) {
+     return c.json({ error: "Duração total inválida." }, 400);
+   }
+   let mediaInfoJson: string | null = null;
+   if (mediaInfo !== null) {
+     try {
+       mediaInfoJson = typeof mediaInfo === "string" ? mediaInfo : JSON.stringify(mediaInfo);
+       if (mediaInfoJson.length > 1024 * 1024) return c.json({ error: "MediaInfo excede 1 MB." }, 413);
+       JSON.parse(mediaInfoJson);
+     } catch {
+       return c.json({ error: "MediaInfo inválido." }, 400);
+     }
+   }
+
+   // UPSERT em lotes: só removemos segmentos antigos depois de inserir todos os novos.
+   // PartNo é sequencial e preserva a ordem recebida da bridge.
+   for (let i = 0; i < segments.length; i += 100) {
+     const batch = segments.slice(i, i + 100).map((part, offset) =>
+       c.env.DB.prepare(
+         "INSERT OR REPLACE INTO StoatParts (ItemId, PartNo, AttachmentId, Filename, Duration, Size) VALUES (?, ?, ?, ?, ?, ?)"
+       ).bind(item.Id, i + offset, part.attachmentId, String(rawSegments[i + offset]?.filename || rawSegments[i + offset]?.Filename || ""), part.duration, (Number.isFinite(Number(rawSegments[i + offset]?.size ?? rawSegments[i + offset]?.Size ?? 0)) ? Math.max(0, Number(rawSegments[i + offset]?.size ?? rawSegments[i + offset]?.Size ?? 0)) : 0))
+     );
+     await c.env.DB.batch(batch);
+   }
+   await c.env.DB.prepare("DELETE FROM StoatParts WHERE ItemId = ? AND PartNo >= ?")
+     .bind(item.Id, segments.length).run();
+   if (mediaInfoJson || sizeBytes > 0) {
+     await c.env.DB.prepare(
+       "UPDATE Items SET MediaInfo = COALESCE(?, MediaInfo), Size = CASE WHEN ? > 0 THEN ? ELSE Size END WHERE Id = ?"
+     ).bind(mediaInfoJson, sizeBytes, sizeBytes, item.Id).run();
+   }
+
+   return c.json({
+     success: true,
+     itemId: item.Uuid || toValidUuid(item.Id),
+     segmentCount: segments.length,
+     durationSeconds: duration,
+     playbackSource: "stoat",
+   });
+ });
+
+ 
+ // Catálogo privado para a bridge mapear títulos locais aos Items.Id do Filmestoat.
+ app.get("/internal/stoat/catalog", async (c) => {
+   if (!isStoatBridgeAuthorized(c)) return c.json({ error: "Unauthorized" }, 401);
+   const query = String(c.req.query("q") || "").trim();
+   const limitRaw = Number(c.req.query("limit") || 100);
+   const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(500, Math.floor(limitRaw))) : 100;
+   const result = query
+     ? await c.env.DB.prepare("SELECT Id, Uuid, Name, Type, LibraryId, ParentId FROM Items WHERE Type IN ('Movie', 'Episode') AND LOWER(Name) LIKE LOWER(?) ORDER BY Name LIMIT ?").bind(`%${query}%`, limit).all()
+     : await c.env.DB.prepare("SELECT Id, Uuid, Name, Type, LibraryId, ParentId FROM Items WHERE Type IN ('Movie', 'Episode') ORDER BY Name LIMIT ?").bind(limit).all();
+   return c.json({ Items: result.results || [], TotalRecordCount: (result.results || []).length });
+ });
+
 const streamHandler = async (c: any) => {
   // Defesa extra: nunca entrega mídia sem sessão válida.
   if (!currentAuth(c)) return c.json({ error: "Unauthorized" }, 401);
@@ -4984,7 +5217,27 @@ const streamHandler = async (c: any) => {
     if (!item && mediaSourceId && mediaSourceId !== targetId) {
       item = await resolveItem(c.env.DB, mediaSourceId);
     }
-    if (!item || !item.FileId) {
+    if (!item) return c.text("Item not found", 404);
+
+    // Se o vídeo foi publicado no Stoat, o Worker entrega a playlist HLS;
+    // os segmentos são carregados diretamente do CDN do Stoat pelo player.
+    if (Number(item.StoatPartCount || 0) > 0) {
+      const { results: parts } = await c.env.DB.prepare(
+        "SELECT AttachmentId AS attachmentId, Duration AS duration FROM StoatParts WHERE ItemId = ? ORDER BY PartNo ASC"
+      ).bind(item.Id).all();
+      let playlist: string;
+      try { playlist = buildStoatPlaylist(parts || []); } catch (e: any) { return c.text(e.message || "Manifesto Stoat inválido", 500); }
+      const headers = new Headers({
+        "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+        "Cache-Control": "private, no-store",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Headers": "Authorization, Range, Content-Type",
+      });
+      if (c.req.method === "HEAD") return new Response(null, { status: 200, headers });
+      return new Response(playlist, { status: 200, headers });
+    }
+
+    if (!item.FileId) {
       return c.text("Item not found", 404);
     }
 

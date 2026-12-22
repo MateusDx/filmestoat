@@ -50,8 +50,14 @@ export async function createDatabaseBackup(env: any): Promise<any> {
 
   let userItemData: any[] = [];
   try {
-    const { results } = await env.DB.prepare("SELECT * FROM UserItemData").all();
+    const { results } = await env.DB.prepare("SELECT * FROM UserData").all();
     userItemData = results;
+  } catch (e) {}
+
+  let stoatParts: any[] = [];
+  try {
+    const { results } = await env.DB.prepare("SELECT * FROM StoatParts ORDER BY ItemId, PartNo").all();
+    stoatParts = results;
   } catch (e) {}
 
   const dateCreated = new Date().toISOString();
@@ -69,7 +75,8 @@ export async function createDatabaseBackup(env: any): Promise<any> {
       Config: config,
       PlaybackProgress: progress,
       Users: users,
-      UserItemData: userItemData,
+      UserData: userItemData,
+      StoatParts: stoatParts,
     },
   };
 
@@ -261,6 +268,15 @@ export async function restoreDatabaseBackup(env: any, fileId: string): Promise<a
     }
   }
 
+  if (Array.isArray(t.StoatParts)) {
+    for (const part of t.StoatParts) {
+      if (!part || !part.ItemId || !Number.isInteger(Number(part.PartNo)) || !part.AttachmentId) continue;
+      stmts.push(db.prepare(
+        "INSERT OR REPLACE INTO StoatParts (ItemId, PartNo, AttachmentId, Filename, Duration, Size) VALUES (?, ?, ?, ?, ?, ?)"
+      ).bind(part.ItemId, Number(part.PartNo), part.AttachmentId, part.Filename ?? null, part.Duration ?? 20.02, part.Size ?? null));
+    }
+  }
+
   let restoredUsers = 0;
   if (Array.isArray(t.Users)) {
     for (const u of t.Users) {
@@ -277,13 +293,14 @@ export async function restoreDatabaseBackup(env: any, fileId: string): Promise<a
     }
   }
 
-  if (Array.isArray(t.UserItemData)) {
-    for (const d of t.UserItemData) {
+  const restoredUserData = Array.isArray(t.UserData) ? t.UserData : (Array.isArray(t.UserItemData) ? t.UserItemData : []);
+  if (restoredUserData.length) {
+    for (const d of restoredUserData) {
       if (!d || !d.UserId || !d.ItemId) continue;
       stmts.push(db.prepare(`
-        INSERT OR REPLACE INTO UserItemData (UserId, ItemId, PlaybackPositionTicks, Played, IsFavorite, LastPlayedDate)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `).bind(d.UserId, d.ItemId, d.PlaybackPositionTicks ?? 0, d.Played ?? 0, d.IsFavorite ?? 0, d.LastPlayedDate ?? null));
+        INSERT OR REPLACE INTO UserData (UserId, ItemId, PlaybackPositionTicks, PlayCount, Played, IsFavorite, LastPlayedDate)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).bind(d.UserId, d.ItemId, d.PlaybackPositionTicks ?? 0, d.PlayCount ?? (d.Played ? 1 : 0), d.Played ?? 0, d.IsFavorite ?? 0, d.LastPlayedDate ?? null));
     }
   }
 
@@ -304,7 +321,8 @@ export async function restoreDatabaseBackup(env: any, fileId: string): Promise<a
       items: backupData.tables.Items?.length || 0,
       config: backupData.tables.Config?.length || 0,
       users: restoredUsers,
-      userItemData: backupData.tables.UserItemData?.length || 0,
+      userData: restoredUserData.length,
+      stoatParts: backupData.tables.StoatParts?.length || 0,
     },
   };
 }
