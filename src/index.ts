@@ -5311,11 +5311,17 @@ const streamHandler = async (c: any) => {
         params.set("mediaSourceId", mediaSourceId || playlistItemId);
         if (authToken) params.set("api_key", authToken);
         const mediaPlaylistUrl = `/Videos/${encodeURIComponent(playlistItemId)}/main.m3u8?${params.toString()}`;
-        const bitrate = Math.max(1000000, Number(parseMediaInfo(item).Bitrate) || 5000000);
+        const parsed = parseMediaInfo(item);
+        const bitrate = Math.max(1000000, Number(parsed.Bitrate) || 5000000);
+        const width = Math.max(1, Math.round(Number(parsed.Width) || 1920));
+        const height = Math.max(1, Math.round(Number(parsed.Height) || 1080));
+        // bridge/app.py normalizes Stoat segments to H.264 Main@4.1 and AAC-LC.
+        const codecs = "avc1.4d4029,mp4a.40.2";
         const masterPlaylist = [
           "#EXTM3U",
-          "#EXT-X-VERSION:3",
-          `#EXT-X-STREAM-INF:BANDWIDTH=${bitrate},AVERAGE-BANDWIDTH=${bitrate}`,
+          "#EXT-X-VERSION:4",
+          "#EXT-X-INDEPENDENT-SEGMENTS",
+          `#EXT-X-STREAM-INF:BANDWIDTH=${bitrate},AVERAGE-BANDWIDTH=${bitrate},CODECS="${codecs}",RESOLUTION=${width}x${height}`,
           mediaPlaylistUrl,
           "",
         ].join("\n");
