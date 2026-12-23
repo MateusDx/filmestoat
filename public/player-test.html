@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Player alternativo · DriveFlin</title>
+  <title>Player DriveFlin</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #080b13; color: #f4f7fb; }
     * { box-sizing: border-box; }
@@ -21,7 +21,7 @@
 </head>
 <body>
   <header>
-    <h1>Player alternativo</h1>
+    <h1>Player DriveFlin</h1>
     <button id="back" type="button">Voltar ao DriveFlin</button>
   </header>
   <main><video id="video" controls playsinline preload="auto"></video></main>
@@ -41,13 +41,14 @@
         status.dataset.error = error ? 'true' : 'false';
       }
       if (!session || !session.itemId || !session.token) {
-        report('Abra este teste pelo botão “Testar player alternativo” na página do filme.', true);
+        report('Abra um filme no DriveFlin e use o botão Reproduzir.', true);
         return;
       }
       document.getElementById('back').addEventListener('click', function () {
         window.location.href = session.returnUrl || '/web/index.html#/';
       });
       var itemId = encodeURIComponent(session.itemId);
+      var requestedStart = Math.max(0, Number(session.startPositionTicks) || 0) / 10000000;
       var source = '/Videos/' + itemId + '/master.m3u8?mediaSourceId=' + itemId;
       if (!window.Hls || !Hls.isSupported()) {
         report('Este navegador não oferece suporte ao decodificador HLS alternativo.', true);
@@ -65,8 +66,16 @@
       hls.on(Hls.Events.MANIFEST_PARSED, function (_event, data) {
         var tracks = data && data.levels && data.levels.length ? data.levels.length : 1;
         report('Playlist carregada (' + tracks + ' faixa(s)). Iniciando vídeo…');
-        var promise = video.play();
-        if (promise && typeof promise.catch === 'function') promise.catch(function () { report('Playlist carregada. Pressione Play para iniciar.', false); });
+        var beginPlayback = function () {
+          if (requestedStart > 5 && Number.isFinite(video.duration) && requestedStart < video.duration - 10) {
+            video.currentTime = requestedStart;
+            report('Continuando do ponto salvo…');
+          }
+          var promise = video.play();
+          if (promise && typeof promise.catch === 'function') promise.catch(function () { report('Playlist carregada. Pressione Play para iniciar.', false); });
+        };
+        if (requestedStart > 5 && video.readyState < 1) video.addEventListener('loadedmetadata', beginPlayback, { once: true });
+        else beginPlayback();
       });
       hls.on(Hls.Events.ERROR, function (_event, data) {
         if (!data || !data.fatal) return;
