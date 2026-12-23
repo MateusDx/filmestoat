@@ -204,8 +204,8 @@ export function buildInjectScript(serverDefault: string): string {
     button = document.createElement('button');
     button.id = 'dfAltPlayerButton';
     button.type = 'button';
-    button.textContent = 'Testar player alternativo';
-    button.setAttribute('aria-label', 'Testar player alternativo');
+    button.textContent = 'Player alternativo';
+    button.setAttribute('aria-label', 'Player alternativo');
     button.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:10000;border:0;border-radius:999px;padding:12px 18px;background:#00c7e8;color:#06101c;font:600 14px system-ui;box-shadow:0 4px 18px #0008;cursor:pointer';
     button.addEventListener('click', function () {
       var api = window.ApiClient;
@@ -232,6 +232,172 @@ export function buildInjectScript(serverDefault: string): string {
   }
   function start() {
     addPlayerButton();
+    new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+    window.addEventListener('hashchange', schedule);
+  }
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+})();
+
+(function () {
+  var itemState = Object.create(null);
+  var itemRequests = Object.create(null);
+  var bypassMainClick = false;
+  var handlingMainClick = false;
+  function detailItemId() {
+    var hash = window.location.hash || '';
+    if (hash.split('?')[0] !== '#/details') return '';
+    var query = hash.indexOf('?') >= 0 ? hash.slice(hash.indexOf('?') + 1) : '';
+    try { return new URLSearchParams(query).get('id') || ''; } catch (e) { return ''; }
+  }
+  function accessToken() {
+    var api = window.ApiClient;
+    return api && typeof api.accessToken === 'function' ? api.accessToken() : '';
+  }
+  function loadItemState(itemId) {
+    if (itemState[itemId]) return Promise.resolve(itemState[itemId]);
+    if (itemRequests[itemId]) return itemRequests[itemId];
+    var token = accessToken();
+    if (!token) return Promise.resolve(null);
+    var headers = { 'X-Emby-Token': token };
+    var playbackInfo = fetch('/Items/' + encodeURIComponent(itemId) + '/PlaybackInfo', { headers: headers })
+      .then(function (response) { return response.ok ? response.json() : null; })
+      .catch(function () { return null; });
+    var itemInfo = fetch('/Items/' + encodeURIComponent(itemId), { headers: headers })
+      .then(function (response) { return response.ok ? response.json() : null; })
+      .catch(function () { return null; });
+    itemRequests[itemId] = Promise.all([playbackInfo, itemInfo]).then(function (results) {
+      var sources = results[0] && Array.isArray(results[0].MediaSources) ? results[0].MediaSources : [];
+      var isStoatHls = sources.some(function (source) {
+        var protocol = String(source.TranscodingSubProtocol || '').toLowerCase();
+        var url = String(source.TranscodingUrl || source.Path || '');
+        return protocol === 'hls' && /\\.m3u8(?:[?#]|$)/i.test(url);
+      });
+      var userData = results[1] && results[1].UserData ? results[1].UserData : {};
+      var state = {
+        ready: true,
+        isStoatHls: isStoatHls,
+        resumeTicks: Math.max(0, Number(userData.PlaybackPositionTicks) || 0),
+      };
+      itemState[itemId] = state;
+      return state;
+    }).catch(function () {
+      itemState[itemId] = { ready: true, isStoatHls: false, resumeTicks: 0 };
+      return itemState[itemId];
+    }).finally(function () { delete itemRequests[itemId]; });
+    return itemRequests[itemId];
+  }
+  function openAlternatePlayer(itemId, resumeTicks) {
+    var token = accessToken();
+    if (!itemId || !token) return;
+    try {
+      sessionStorage.setItem('driveflin-alt-player-session', JSON.stringify({
+        itemId: itemId,
+        token: token,
+        returnUrl: window.location.href,
+        startPositionTicks: Math.max(0, Number(resumeTicks) || 0),
+      }));
+      window.location.href = '/player-test.html';
+    } catch (e) {
+      window.alert('Não foi possível abrir o player neste navegador.');
+    }
+  }
+  function hideStoatSourceChoices() {
+    var root = document.querySelector('.itemDetailPage') || document.querySelector('#itemDetailPage');
+    if (!root) return;
+    function labelText(value) {
+      return String(value || '').trim().toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '');
+    }
+    var leaves = Array.prototype.slice.call(root.querySelectorAll('*')).filter(function (element) {
+      return element.children.length === 0;
+    });
+    var videoLabels = leaves.filter(function (element) { return labelText(element.textContent) === 'video'; });
+    var audioLabels = leaves.filter(function (element) { return labelText(element.textContent) === 'audio'; });
+    for (var i = 0; i < videoLabels.length; i++) {
+      for (var j = 0; j < audioLabels.length; j++) {
+        var panel = videoLabels[i].parentElement;
+        while (panel && panel !== root) {
+          if (panel.contains(audioLabels[j])) {
+            var controls = panel.querySelectorAll('select, .emby-select-withcolor, [role="combobox"]');
+            var height = panel.getBoundingClientRect().height;
+            if (controls.length >= 2 && height > 0 && height <= 180) {
+              panel.style.display = 'none';
+              return;
+            }
+          }
+          panel = panel.parentElement;
+        }
+      }
+    }
+  }
+  function refreshPlayerButton(itemId) {
+    var button = document.getElementById('dfAltPlayerButton');
+    if (!itemId || !button) {
+      if (button && !itemId) button.remove();
+      return;
+    }
+    button.style.display = 'none';
+    loadItemState(itemId).then(function (state) {
+      if (detailItemId() !== itemId || !state || !state.isStoatHls) return;
+      var currentButton = document.getElementById('dfAltPlayerButton');
+      if (!currentButton) return;
+      currentButton.textContent = 'Player alternativo';
+      currentButton.setAttribute('aria-label', 'Player alternativo');
+      currentButton.style.display = '';
+      hideStoatSourceChoices();
+    });
+  }
+  function scheduleRefresh() {
+    var itemId = detailItemId();
+    if (!itemId) {
+      var button = document.getElementById('dfAltPlayerButton');
+      if (button) button.remove();
+      return;
+    }
+    refreshPlayerButton(itemId);
+  }
+  document.addEventListener('click', function (event) {
+    if (bypassMainClick || handlingMainClick || !event.target || !event.target.closest) return;
+    var button = event.target.closest('button');
+    if (!button) return;
+    var labels = [button.getAttribute('aria-label'), button.title, button.innerText, button.textContent]
+      .filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim();
+    if (!/\\b(reproduzir|retomar)\\b/i.test(labels)) return;
+    var itemId = detailItemId();
+    if (!itemId) return;
+    var state = itemState[itemId];
+    if (state && state.ready && !state.isStoatHls) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+    handlingMainClick = true;
+    loadItemState(itemId).then(function (loadedState) {
+      handlingMainClick = false;
+      if (detailItemId() !== itemId) return;
+      if (loadedState && loadedState.isStoatHls) {
+        var isResume = /\\bretomar\\b/i.test(labels);
+        openAlternatePlayer(itemId, isResume ? loadedState.resumeTicks : 0);
+      } else if (button.isConnected) {
+        bypassMainClick = true;
+        button.click();
+        bypassMainClick = false;
+      }
+    }).catch(function () {
+      handlingMainClick = false;
+      if (button.isConnected) {
+        bypassMainClick = true;
+        button.click();
+        bypassMainClick = false;
+      }
+    });
+  }, true);
+  var refreshPending = false;
+  function schedule() {
+    if (refreshPending) return;
+    refreshPending = true;
+    setTimeout(function () { refreshPending = false; scheduleRefresh(); }, 250);
+  }
+  function start() {
+    scheduleRefresh();
     new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
     window.addEventListener('hashchange', schedule);
   }
