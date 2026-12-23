@@ -186,6 +186,59 @@ export function buildInjectScript(serverDefault: string): string {
 })();
 
 (function () {
+  var KEY = 'driveflin-alt-player-session';
+  function detailItemId() {
+    var hash = window.location.hash || '';
+    if (hash.split('?')[0] !== '#/details') return '';
+    var query = hash.indexOf('?') >= 0 ? hash.slice(hash.indexOf('?') + 1) : '';
+    try { return new URLSearchParams(query).get('id') || ''; } catch (e) { return ''; }
+  }
+  function addPlayerButton() {
+    var itemId = detailItemId();
+    var button = document.getElementById('dfAltPlayerButton');
+    if (!itemId) {
+      if (button) button.remove();
+      return;
+    }
+    if (button) return;
+    button = document.createElement('button');
+    button.id = 'dfAltPlayerButton';
+    button.type = 'button';
+    button.textContent = 'Testar player alternativo';
+    button.setAttribute('aria-label', 'Testar player alternativo');
+    button.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:10000;border:0;border-radius:999px;padding:12px 18px;background:#00c7e8;color:#06101c;font:600 14px system-ui;box-shadow:0 4px 18px #0008;cursor:pointer';
+    button.addEventListener('click', function () {
+      var api = window.ApiClient;
+      var token = api && typeof api.accessToken === 'function' ? api.accessToken() : '';
+      var currentItemId = detailItemId();
+      if (!currentItemId || !token) {
+        window.alert('Não consegui ler a sessão de reprodução. Entre novamente e tente outra vez.');
+        return;
+      }
+      try {
+        sessionStorage.setItem(KEY, JSON.stringify({ itemId: currentItemId, token: token, returnUrl: window.location.href }));
+        window.location.href = '/player-test.html';
+      } catch (e) {
+        window.alert('Não foi possível preparar o player alternativo neste navegador.');
+      }
+    });
+    document.body.appendChild(button);
+  }
+  var pending = false;
+  function schedule() {
+    if (pending) return;
+    pending = true;
+    setTimeout(function () { pending = false; addPlayerButton(); }, 250);
+  }
+  function start() {
+    addPlayerButton();
+    new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+    window.addEventListener('hashchange', schedule);
+  }
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+})();
+
+(function () {
   var origDateParse = Date.parse;
   Date.parse = function (str) {
     if (!str || str === 'undefined' || str === 'null') return Date.now();
