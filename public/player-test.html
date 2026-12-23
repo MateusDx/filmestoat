@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Player alternativo · DriveFlin</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #080b13; color: #f4f7fb; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; grid-template-rows: auto 1fr auto; }
+    header, footer { display: flex; align-items: center; gap: 14px; padding: 14px 20px; background: #111827; }
+    header { justify-content: space-between; }
+    h1 { margin: 0; font-size: 16px; font-weight: 600; }
+    button { border: 1px solid #344155; border-radius: 8px; padding: 9px 14px; background: #172235; color: inherit; cursor: pointer; }
+    button:hover { background: #22334d; }
+    main { display: grid; place-items: center; padding: 20px; }
+    video { display: block; width: min(100%, 1280px); max-height: calc(100vh - 130px); background: #000; aspect-ratio: 16 / 9; }
+    #status { margin: 0; color: #aab7c9; font-size: 14px; }
+    #status[data-error="true"] { color: #ff9b9b; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Player alternativo</h1>
+    <button id="back" type="button">Voltar ao DriveFlin</button>
+  </header>
+  <main><video id="video" controls playsinline preload="auto"></video></main>
+  <footer><p id="status" aria-live="polite">Preparando reprodução…</p></footer>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.min.js"></script>
+  <script>
+    (function () {
+      var key = 'driveflin-alt-player-session';
+      var status = document.getElementById('status');
+      var video = document.getElementById('video');
+      var raw = '';
+      try { raw = sessionStorage.getItem(key) || ''; sessionStorage.removeItem(key); } catch (e) {}
+      var session;
+      try { session = JSON.parse(raw); } catch (e) { session = null; }
+      function report(message, error) {
+        status.textContent = message;
+        status.dataset.error = error ? 'true' : 'false';
+      }
+      if (!session || !session.itemId || !session.token) {
+        report('Abra este teste pelo botão “Testar player alternativo” na página do filme.', true);
+        return;
+      }
+      document.getElementById('back').addEventListener('click', function () {
+        window.location.href = session.returnUrl || '/web/index.html#/';
+      });
+      var itemId = encodeURIComponent(session.itemId);
+      var source = '/Videos/' + itemId + '/master.m3u8?mediaSourceId=' + itemId;
+      if (!window.Hls || !Hls.isSupported()) {
+        report('Este navegador não oferece suporte ao decodificador HLS alternativo.', true);
+        return;
+      }
+      var hls = new Hls({
+        lowLatencyMode: false,
+        enableWorker: true,
+        xhrSetup: function (xhr) { xhr.setRequestHeader('X-Emby-Token', session.token); }
+      });
+      hls.on(Hls.Events.MEDIA_ATTACHED, function () {
+        report('Player conectado; carregando os segmentos…');
+        hls.loadSource(source);
+      });
+      hls.on(Hls.Events.MANIFEST_PARSED, function (_event, data) {
+        var tracks = data && data.levels && data.levels.length ? data.levels.length : 1;
+        report('Playlist carregada (' + tracks + ' faixa(s)). Iniciando vídeo…');
+        var promise = video.play();
+        if (promise && typeof promise.catch === 'function') promise.catch(function () { report('Playlist carregada. Pressione Play para iniciar.', false); });
+      });
+      hls.on(Hls.Events.ERROR, function (_event, data) {
+        if (!data || !data.fatal) return;
+        var detail = String(data.details || data.type || 'erro desconhecido');
+        report('Falha HLS (' + detail + ').', true);
+      });
+      hls.attachMedia(video);
+      window.addEventListener('pagehide', function () { hls.destroy(); }, { once: true });
+    })();
+  </script>
+</body>
+</html>
+
