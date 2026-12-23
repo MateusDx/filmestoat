@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
+import subprocess
 import os
 import re
 import sqlite3
@@ -17,6 +19,11 @@ from pathlib import Path
 from typing import Any
 
 import requests
+from dotenv import load_dotenv
+
+# Permite executar o importador diretamente na pasta da bridge usando o mesmo .env.
+load_dotenv(Path(__file__).resolve().parent / ".env")
+load_dotenv()  # fallback para .env na pasta de trabalho da bridge
 
 
 def norm(value: str) -> str:
@@ -40,7 +47,7 @@ def read_durations(media_id: str, playlist_dir: Path, part_count: int, total_dur
             float(m.group(1))
             for m in re.finditer(r"^#EXTINF:([0-9]+(?:\.[0-9]+)?)", text, flags=re.MULTILINE)
         ]
-        if len(values) == part_count and all(v > 0 for v in values):
+        if len(values) == part_count and all(0 < v <= 3600 for v in values):
             return values
 
     # The bridge's normal FFmpeg HLS target is ~20.02 seconds. Use the known
@@ -48,7 +55,7 @@ def read_durations(media_id: str, playlist_dir: Path, part_count: int, total_dur
     if part_count > 0 and total_duration > 0:
         values = [20.02] * (part_count - 1)
         last = total_duration - sum(values)
-        if last > 0:
+        if 0 < last <= 3600:
             return values + [last]
     raise ValueError(
         f"{media_id}: não achei {part_count} durações EXTINF na playlist "
@@ -88,27 +95,40 @@ def find_item(worker_url: str, secret: str, title: str, expected_type: str) -> d
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Importa IDs de anexos Stoat já existentes para o Filmestoat.")
-    parser.add_argument("--db", default="data/bridge.db", help="Caminho do SQLite da bridge (padrão: data/bridge.db).")
-    parser.add_argument("--playlist-dir", default="data/library", help="Pasta com as playlists HLS locais.")
+    parser.add_argument("--db", default="", help="Caminho do SQLite da bridge (detecta data/bridge.db ou bridge/data/bridge.db).")
+    parser.add_argument("--playlist-dir", default="", help="Pasta com as playlists HLS locais (detecta a pasta library correspondente).")
     parser.add_argument("--worker-url", default=os.getenv("FILMESTOAT_URL", ""), help="URL base do Worker Filmestoat.")
     parser.add_argument("--secret", default=os.getenv("FILMESTOAT_INGEST_SECRET", ""), help="Secret STOAT_INGEST_SECRET.")
     parser.add_argument("--mapping", default="", help="JSON opcional com mapeamento media_id -> Items.Id.")
+    parser.add_argument("--media-id", default="", help="Processa somente este ID local da mídia.")
     parser.add_argument("--apply", action="store_true", help="Envia os manifestos ao Worker. Sem isso, apenas simula.")
     args = parser.parse_args()
 
     if not args.worker_url or not args.secret:
         parser.error("Informe --worker-url e --secret ou defina FILMESTOAT_URL e FILMESTOAT_INGEST_SECRET.")
-    db_path = Path(args.db)
+    configured_data_dir = os.getenv("DATA_DIR")
+    data_dir = Path(configured_data_dir) if configured_data_dir else Path("data")
+    if not configured_data_dir and not (data_dir / "bridge.db").is_file() and (Path("bridge/data") / "bridge.db").is_file():
+        data_dir = Path("bridge/data")
+    db_path = Path(args.db) if args.db else data_dir / "bridge.db"
     if not db_path.is_file():
-        parser.error(f"Banco local não encontrado: {db_path}")
-    playlist_dir = Path(args.playlist_dir)
+        parser.error(f"Banco local não encontrado: {db_path}. Use --db para informar o caminho correto.")
+    playlist_dir = Path(args.playlist_dir) if args.playlist_dir else data_dir / "library"
     mapping = load_mapping(Path(args.mapping) if args.mapping else None)
 
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
-    media_rows = conn.execute(
-        "SELECT id, title, kind, duration, source_name, status FROM media ORDER BY created, id"
-    ).fetchall()
+    if args.media_id:
+        media_rows = conn.execute(
+            "SELECT id, title, kind, duration, source_name, status FROM media WHERE id = ? ORDER BY created, id",
+            (args.media_id,),
+        ).fetchall()
+        if not media_rows:
+            parser.error(f"ID de mídia não encontrado na bridge: {args.media_id}")
+    else:
+        media_rows = conn.execute(
+            "SELECT id, title, kind, duration, source_name, status FROM media ORDER BY created, id"
+        ).fetchall()
 
     imported = 0
     skipped = 0
@@ -117,6 +137,11 @@ def main() -> int:
     for media in media_rows:
         media_id = str(media["id"])
         title = str(media["title"] or media_id)
+        status = str(media["status"] or "").strip().casefold()
+        if status not in ("concluido", "stoat_enviado_sem_registro"):
+            print(f"[IGNORADO] {media_id} ({title}): upload não está concluído (status={status or 'vazio'}).")
+            skipped += 1
+            continue
         kind = str(media["kind"] or "Filme").strip().casefold()
         expected_type = "Movie" if kind in ("filme", "movie", "movies") else "Episode" if kind in ("série", "serie", "series", "episode", "episódio", "episodio") else ""
         if not expected_type:
@@ -130,6 +155,16 @@ def main() -> int:
         ).fetchall()
         if not parts:
             print(f"[IGNORADO] {media_id} ({title}): nenhum anexo registrado na tabela parts.")
+            skipped += 1
+            continue
+
+        part_numbers = [int(part["part_no"]) for part in parts]
+        expected_numbers = list(range(1, len(parts) + 1))
+        if part_numbers != expected_numbers:
+            print(
+                f"[ERRO] {media_id} ({title}): sequência de partes incompleta ou fora de ordem "
+                f"(esperado 1..{len(parts)}, recebido {part_numbers[:12]}...)."
+            )
             skipped += 1
             continue
 
@@ -178,11 +213,18 @@ def main() -> int:
             skipped += 1
             continue
 
+        invalid_part = next(
+            (part for part in parts if not re.fullmatch(r"[A-Za-z0-9_-]+", str(part["attachment_id"] or "").strip())),
+            None,
+        )
+        if invalid_part:
+            print(f"[ERRO] {media_id} ({title}): part_no={invalid_part['part_no']} tem attachment_id ausente ou inválido.")
+            skipped += 1
+            continue
+
         segments = []
         for part, duration in zip(parts, durations):
             attachment_id = str(part["attachment_id"] or "").strip()
-            if not attachment_id:
-                raise ValueError(f"{media_id}: part_no={part['part_no']} sem attachment_id.")
             segments.append({
                 "attachmentId": attachment_id,
                 "duration": duration,
@@ -190,12 +232,40 @@ def main() -> int:
                 "size": int(part["size"] or 0),
             })
 
+        # Recupera os metadados reais do HLS já codificado sem reenviar
+        # nenhum anexo. Isso permite corrigir itens já importados no D1.
+        media_info = None
+        probe = shutil.which("ffprobe")
+        probe_candidates = [
+            data_dir / "work" / media_id / "part_00000.ts",
+            data_dir / "work" / media_id / "part_00001.ts",
+            playlist_dir / media_id / "part_00000.ts",
+            playlist_dir / media_id / "part_00001.ts",
+        ]
+        probe_path = next((path for path in probe_candidates if path.is_file()), None)
+        if probe and probe_path:
+            probe_run = subprocess.run(
+                [probe, "-v", "error", "-show_format", "-show_streams", "-of", "json", str(probe_path)],
+                capture_output=True, text=True,
+            )
+            if probe_run.returncode == 0:
+                try:
+                    media_info = json.loads(probe_run.stdout)
+                    if not any(stream.get("codec_type") == "video" for stream in media_info.get("streams", [])):
+                        media_info = None
+                    elif total_duration > 0:
+                        media_info.setdefault("format", {})["duration"] = str(total_duration)
+                except (TypeError, ValueError):
+                    media_info = None
+
         payload = {
             "itemId": item_id,
             "durationSeconds": total_duration if total_duration > 0 else sum(durations),
             "sizeBytes": sum(int(part["size"] or 0) for part in parts),
             "segments": segments,
         }
+        if media_info:
+            payload["mediaInfo"] = media_info
         if create_missing:
             payload.update({
                 "createIfMissing": True,

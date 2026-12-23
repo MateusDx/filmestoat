@@ -266,6 +266,7 @@ async function ensureSchema(db: D1Database, env?: any) {
       "CREATE INDEX IF NOT EXISTS idx_items_uuid ON Items(Uuid)",
       "CREATE INDEX IF NOT EXISTS idx_stoatparts_item ON StoatParts(ItemId)",
       "ALTER TABLE Libraries ADD COLUMN Uuid TEXT",
+      "ALTER TABLE Libraries ADD COLUMN CollectionType TEXT",
       "ALTER TABLE Libraries ADD COLUMN PrimaryImageFileId TEXT",
       "ALTER TABLE Libraries ADD COLUMN BackdropImageFileId TEXT",
       "CREATE INDEX IF NOT EXISTS idx_libraries_uuid ON Libraries(Uuid)",
@@ -2357,7 +2358,12 @@ const handleUserViews = async (c: any) => {
   if (enabledFolders) {
     results = results.filter((row: any) => enabledFolders!.includes(row.Id) || (row.Uuid && enabledFolders!.includes(row.Uuid)));
   }
+  const countResult = await c.env.DB.prepare(
+    "SELECT LibraryId, COUNT(CASE WHEN Type IN ('Movie', 'Series', 'Audio') THEN 1 END) AS ChildCount, COUNT(*) AS RecursiveItemCount FROM Items GROUP BY LibraryId"
+  ).all();
+  const countByLibrary = new Map((countResult.results || []).map((r: any) => [r.LibraryId, r]));
   const items = results.map((row: any) => {
+    const counts: any = countByLibrary.get(row.Id) || {};
     const uuid = row.Uuid || toValidUuid(row.Id);
     return {
       Name: row.Name,
@@ -2371,8 +2377,8 @@ const handleUserViews = async (c: any) => {
       PrimaryImageItemId: uuid,
       BackdropImageTags: row.PrimaryImageFileId ? [getImageTag(row.PrimaryImageFileId) || "cached"] : undefined,
       UserData: { Played: false, PlayCount: 0, IsFavorite: false, PlaybackPositionTicks: 0 },
-      ChildCount: 0,
-      RecursiveItemCount: 0,
+      ChildCount: Number(counts.ChildCount || 0),
+      RecursiveItemCount: Number(counts.RecursiveItemCount || 0),
       DateCreated: "2023-01-01T00:00:00Z",
       PrimaryImageAspectRatio: 1.7777777777777777,
     };
@@ -2402,7 +2408,12 @@ const handleUserViewsGeneral = async (c: any) => {
   if (enabledFolders) {
     results = results.filter((row: any) => enabledFolders!.includes(row.Id) || (row.Uuid && enabledFolders!.includes(row.Uuid)));
   }
+  const countResult = await c.env.DB.prepare(
+    "SELECT LibraryId, COUNT(CASE WHEN Type IN ('Movie', 'Series', 'Audio') THEN 1 END) AS ChildCount, COUNT(*) AS RecursiveItemCount FROM Items GROUP BY LibraryId"
+  ).all();
+  const countByLibrary = new Map((countResult.results || []).map((r: any) => [r.LibraryId, r]));
   const items = results.map((row: any) => {
+    const counts: any = countByLibrary.get(row.Id) || {};
     const uuid = row.Uuid || toValidUuid(row.Id);
     return {
       Name: row.Name,
@@ -2416,8 +2427,8 @@ const handleUserViewsGeneral = async (c: any) => {
       PrimaryImageItemId: uuid,
       BackdropImageTags: row.PrimaryImageFileId ? [getImageTag(row.PrimaryImageFileId) || "cached"] : undefined,
       UserData: { Played: false, PlayCount: 0, IsFavorite: false, PlaybackPositionTicks: 0 },
-      ChildCount: 0,
-      RecursiveItemCount: 0,
+      ChildCount: Number(counts.ChildCount || 0),
+      RecursiveItemCount: Number(counts.RecursiveItemCount || 0),
       DateCreated: "2023-01-01T00:00:00Z",
       PrimaryImageAspectRatio: 1.7777777777777777,
     };
@@ -2723,7 +2734,8 @@ const parseMediaInfo = (row: any) => {
             }
             return null;
           })
-          .filter(Boolean);
+          // Não anuncie legendas: o Worker ainda não entrega/extrai essas faixas.
+          .filter((stream: any) => Boolean(stream) && stream.Type !== "Subtitle");
       }
     } catch (e) {
       console.error("Failed to parse MediaInfo for", row.Id);
@@ -2835,39 +2847,7 @@ const parseMediaInfo = (row: any) => {
       ];
     }
 
-    // If legendado and has no subtitle stream, add subtitle stream
-    const hasSub = MediaStreams.some((s: any) => s.Type === "Subtitle");
-    if (isLegendado && !hasSub) {
-      MediaStreams.push({
-        Type: "Subtitle",
-        Index: MediaStreams.length,
-        Codec: "subrip",
-        CodecTag: "srt",
-        Language: "por",
-        DisplayTitle: "Português (Embutida no Vídeo)",
-        Title: "Português",
-        LocalizedDefault: "Padrão",
-        LocalizedExternal: "Externo",
-        LocalizedForced: "Forçada",
-        LocalizedHearingImpaired: "Deficiente auditivo",
-        LocalizedLanguage: "Português",
-        LocalizedOriginal: "Original",
-        IsInterlaced: false,
-        IsAVC: false,
-        IsDefault: true,
-        IsForced: false,
-        IsHearingImpaired: false,
-        IsOriginal: false,
-        IsExternal: false,
-        IsTextSubtitleStream: true,
-        SupportsExternalStream: true,
-        AudioSpatialFormat: "None",
-        VideoRange: "Unknown",
-        VideoRangeType: "Unknown",
-        DeliveryMethod: "Embed",
-        Level: 0,
-      });
-    }
+    // Legendas só serão anunciadas quando houver entrega real da faixa.
   }
 
   return { RunTimeTicks, Width, Height, MediaStreams, Bitrate, tmdb };
@@ -3215,8 +3195,11 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
   // Como no Jellyfin, a URL leva o token (players como Chromecast/ExoPlayer não mandam cabeçalho).
   const keyParam = apiKey ? `api_key=${encodeURIComponent(apiKey)}` : "";
   const hasStoatHls = isVideo && Number(row.StoatPartCount || 0) > 0;
+  // Stoat HLS deve ser anunciado como uma URL de transcodificação HLS,
+  // não como DirectPlay. O Jellyfin Web usa TranscodingUrl para inicializar
+  // o HLS.js; marcar DirectPlay=true faz o cliente seguir outro fluxo.
   const directUrl = hasStoatHls
-    ? `/Videos/${mediaId}/main.m3u8?mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`
+    ? `/Videos/${mediaId}/master.m3u8?mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`
     : isAudio
       ? `/Audio/${mediaId}/stream.${container}?Static=true&mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`
       : `/Videos/${mediaId}/stream.${container}?Static=true&mediaSourceId=${mediaId}${keyParam ? "&" + keyParam : ""}`;
@@ -3237,9 +3220,9 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
     IgnoreIndex: false,
     GenPtsInput: false,
     // Sem servidor não há transcodificação: o arquivo é entregue como está.
-    SupportsTranscoding: false,
-    SupportsDirectStream: true,
-    SupportsDirectPlay: true,
+    SupportsTranscoding: hasStoatHls,
+    SupportsDirectStream: !hasStoatHls,
+    SupportsDirectPlay: !hasStoatHls,
     IsInfiniteStream: false,
     UseMostCompatibleTranscodingProfile: false,
     RequiresOpening: false,
@@ -3252,7 +3235,11 @@ function buildMediaSource(row: any, parsed: any, isVideo: boolean, isAudio: bool
     Formats: [],
     Bitrate: parsed.Bitrate,
     RequiredHttpHeaders: {},
-    TranscodingSubProtocol: "http",
+    // Jellyfin Web só ativa o HLS.js quando identifica explicitamente o protocolo HLS.
+    // "http" fazia o navegador tratar a playlist .m3u8 como vídeo direto e ignorar o vídeo.
+    TranscodingSubProtocol: hasStoatHls ? "hls" : "http",
+    TranscodingUrl: hasStoatHls ? directUrl : undefined,
+    TranscodingContainer: hasStoatHls ? "ts" : undefined,
     DefaultAudioStreamIndex: defaultAudioIdx,
     DefaultSubtitleStreamIndex: -1,
     HasSegments: hasStoatHls,
@@ -4136,8 +4123,17 @@ const itemsHandler = async (c: any) => {
   // --- FALLBACK GOOGLE DRIVE ---
   // Bibliotecas Stoat usam FolderId virtual (ex.: stoat_filme/stoat_serie), nunca IDs do Drive.
   const stoatLibraryRoot = parentId ? await resolveLibrary(c.env.DB, parentId) : null;
-  const isStoatLibraryRoot = !!stoatLibraryRoot && String(stoatLibraryRoot.FolderId || "").startsWith("stoat_");
-  if (results.length === 0 && parentId && !isStoatLibraryRoot && !parentId.startsWith("album_") && !parentId.startsWith("view_") && !parentId.startsWith("artist_") && !parentId.startsWith("genre_")) {
+  const stoatFolderId = String(stoatLibraryRoot?.FolderId || "");
+  const isStoatLibraryRoot = !!stoatLibraryRoot && (stoatFolderId.startsWith("stoat_") || stoatFolderId.startsWith("stoat://"));
+  // Uma série/temporada Stoat vazia também não é uma pasta do Google Drive.
+  const stoatParentItem = results.length === 0 && parentId ? await resolveItem(c.env.DB, parentId) : null;
+  const stoatParentLibrary = stoatParentItem?.LibraryId
+    ? await resolveLibrary(c.env.DB, stoatParentItem.LibraryId)
+    : null;
+  const stoatParentFolderId = String(stoatParentLibrary?.FolderId || "");
+  const isStoatItemParent = !!stoatParentLibrary &&
+    (stoatParentFolderId.startsWith("stoat_") || stoatParentFolderId.startsWith("stoat://"));
+  if (results.length === 0 && parentId && !isStoatLibraryRoot && !isStoatItemParent && !parentId.startsWith("album_") && !parentId.startsWith("view_") && !parentId.startsWith("artist_") && !parentId.startsWith("genre_")) {
     try {
       let driveFolderId = parentId;
       const maybeLib = await resolveLibrary(c.env.DB, parentId);
@@ -4313,15 +4309,22 @@ const handleShowsSeasons = async (c: any) => {
   const { results } = await c.env.DB.prepare(
     "SELECT * FROM Items WHERE ParentId = ? AND Type = 'Season' ORDER BY IndexNumber ASC"
   ).bind(seriesId).all();
+  const episodeCounts = await c.env.DB.prepare(
+    "SELECT ParentId, COUNT(*) AS EpisodeCount FROM Items WHERE Type = 'Episode' GROUP BY ParentId"
+  ).all();
+  const episodeCountBySeason = new Map((episodeCounts.results || []).map((r: any) => [r.ParentId, Number(r.EpisodeCount || 0)]));
 
   const items = results.map((row: any) => {
     const seasonUuid = row.Uuid || toValidUuid(row.Id);
+    const episodeCount = episodeCountBySeason.get(row.Id) || 0;
     return {
       Name: row.Name,
       ServerId: SERVER_ID,
       Id: seasonUuid,
       Type: "Season",
       IsFolder: true,
+      ChildCount: episodeCount,
+      RecursiveItemCount: episodeCount,
       IndexNumber: row.IndexNumber || 1,
       SeriesName: seriesName,
       SeriesId: seriesUuid,
@@ -4339,7 +4342,7 @@ const handleShowsSeasons = async (c: any) => {
       DisplayPreferencesId: toValidUuid("displaypref_" + row.Id),
       UserData: {
         PlayedPercentage: 0,
-        UnplayedItemCount: 10,
+        UnplayedItemCount: episodeCount,
         PlaybackPositionTicks: 0,
         PlayCount: 0,
         IsFavorite: false,
@@ -4363,6 +4366,9 @@ const handleShowsEpisodes = async (c: any) => {
   let item: any = await resolveItem(c.env.DB, itemId);
   let seriesId = item ? item.Id : itemId;
   let series: any = item;
+  // Quando o cliente abre uma temporada diretamente, preserve essa temporada.
+  // Sem isso, o endpoint retornava episódios de todas as temporadas da série.
+  const requestedSeasonId = item?.Type === "Season" ? item.Id : rawSeasonId;
   if (item && item.Type === "Season") {
     seriesId = item.ParentId;
     series = await resolveItem(c.env.DB, seriesId);
@@ -4372,13 +4378,13 @@ const handleShowsEpisodes = async (c: any) => {
 
   let results: any[] = [];
   let seasonMap = new Map<string, any>();
-  let realSeasonId = rawSeasonId;
-  if (rawSeasonId && rawSeasonId !== "undefined") {
-    const sRow = await resolveItem(c.env.DB, rawSeasonId);
+  let realSeasonId = requestedSeasonId;
+  if (requestedSeasonId && requestedSeasonId !== "undefined") {
+    const sRow = await resolveItem(c.env.DB, requestedSeasonId);
     if (sRow) {
       realSeasonId = sRow.Id;
       seasonMap.set(sRow.Id, sRow);
-      seasonMap.set(rawSeasonId, sRow);
+      seasonMap.set(requestedSeasonId, sRow);
     }
     results = (
       await c.env.DB.prepare(
@@ -5022,9 +5028,11 @@ app.get("/users/:userId/items/:itemId/playbackinfo", handlePlaybackInfo);
 app.post("/users/:userId/items/:itemId/playbackinfo", handlePlaybackInfo);
 
 // Subtitles routes
-const handleSubtitles = (c: any) => {
-  return new Response("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n...\n", {
-    headers: { "Content-Type": "text/vtt; charset=utf-8", "Access-Control-Allow-Origin": "*" },
+const handleSubtitles = (_c: any) => {
+  // Não retornar WEBVTT fictício: isso fazia o player exibir uma legenda vazia.
+  return new Response(null, {
+    status: 404,
+    headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" },
   });
 };
 app.all("/Videos/:itemId/:mediaSourceId/Subtitles/:index/*", handleSubtitles);
@@ -5081,9 +5089,9 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
        return c.json({ error: "Para criar item, informe mediaId e title válidos." }, 400);
      }
      if (["filme", "movie", "movies"].includes(kind)) {
-       // Reutiliza a biblioteca Filme já existente; só cria uma virtual Stoat se não houver.
+       // Nunca reutiliza uma biblioteca Drive só porque ela também se chama "Filme".
        const existingLibrary: any = await c.env.DB.prepare(
-         "SELECT Id FROM Libraries WHERE LOWER(Name) = 'filme' ORDER BY CASE WHEN Id = 'filme' THEN 0 ELSE 1 END LIMIT 1"
+         "SELECT Id, FolderId FROM Libraries WHERE LOWER(Name) = 'filme' AND (FolderId LIKE 'stoat://%' OR substr(FolderId, 1, 6) = 'stoat_') ORDER BY CASE WHEN Id = 'stoat_library_filmes' THEN 0 ELSE 1 END LIMIT 1"
        ).first();
        const libraryId = String(existingLibrary?.Id || "stoat_library_filmes");
        rawItemId = rawItemId || ("stoat_movie_" + mediaId);
@@ -5091,6 +5099,10 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
          await c.env.DB.prepare(
            "INSERT OR IGNORE INTO Libraries (Id, Name, FolderId, CollectionType, Uuid) VALUES (?, 'Filme', 'stoat://filmes', 'movies', ?)"
          ).bind(libraryId, toValidUuid(libraryId)).run();
+       }
+       const verifiedLibrary: any = await c.env.DB.prepare("SELECT FolderId FROM Libraries WHERE Id = ?").bind(libraryId).first();
+       if (!verifiedLibrary || !(String(verifiedLibrary.FolderId || "").startsWith("stoat://") || String(verifiedLibrary.FolderId || "").startsWith("stoat_"))) {
+         return c.json({ error: "ID reservado para biblioteca Stoat já está ocupado por outra origem. Corrija o cadastro da biblioteca antes de importar." }, 409);
        }
        await c.env.DB.prepare(
          "INSERT OR IGNORE INTO Items (Id, LibraryId, Type, Name, Uuid) VALUES (?, ?, 'Movie', ?, ?)"
@@ -5104,9 +5116,9 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
        if (!seriesTitle || seriesTitle.length > 300 || !Number.isInteger(seasonNumber) || seasonNumber < 1 || seasonNumber > 999 || !Number.isInteger(episodeNumber) || episodeNumber < 1 || episodeNumber > 999) {
          return c.json({ error: "Para criar episódio, informe seriesTitle, seasonNumber e episodeNumber válidos." }, 422);
        }
-       // Reutiliza a biblioteca Série já existente; não cria uma categoria duplicada.
+       // Nunca reutiliza uma biblioteca Drive só porque ela também se chama "Série".
        const existingLibrary: any = await c.env.DB.prepare(
-         "SELECT Id FROM Libraries WHERE LOWER(Name) IN ('série', 'serie') ORDER BY CASE WHEN Id = 'serie' THEN 0 ELSE 1 END LIMIT 1"
+         "SELECT Id, FolderId FROM Libraries WHERE LOWER(Name) IN ('série', 'serie') AND (FolderId LIKE 'stoat://%' OR substr(FolderId, 1, 6) = 'stoat_') ORDER BY CASE WHEN Id = 'stoat_library_series' THEN 0 ELSE 1 END LIMIT 1"
        ).first();
        const libraryId = String(existingLibrary?.Id || "stoat_library_series");
        const seriesId = "stoat_series_" + toValidUuid("stoat_series:" + seriesTitle);
@@ -5116,6 +5128,10 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
          await c.env.DB.prepare(
            "INSERT OR IGNORE INTO Libraries (Id, Name, FolderId, CollectionType, Uuid) VALUES (?, 'Série', 'stoat://series', 'tvshows', ?)"
          ).bind(libraryId, toValidUuid(libraryId)).run();
+       }
+       const verifiedLibrary: any = await c.env.DB.prepare("SELECT FolderId FROM Libraries WHERE Id = ?").bind(libraryId).first();
+       if (!verifiedLibrary || !(String(verifiedLibrary.FolderId || "").startsWith("stoat://") || String(verifiedLibrary.FolderId || "").startsWith("stoat_"))) {
+         return c.json({ error: "ID reservado para biblioteca Stoat já está ocupado por outra origem. Corrija o cadastro da biblioteca antes de importar." }, 409);
        }
        await c.env.DB.batch([
          c.env.DB.prepare(
@@ -5135,6 +5151,16 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
    }
    if (!item || !["Movie", "Episode"].includes(String(item.Type))) {
      return c.json({ error: "Filme ou episódio não encontrado. Sincronize a biblioteca ou habilite createIfMissing para um filme." }, 404);
+   }
+
+   // Defesa no próprio endpoint: mesmo com itemId informado manualmente,
+   // nunca associe segmentos Stoat a um item de biblioteca Google Drive.
+   const itemLibrary: any = item.LibraryId
+     ? await resolveLibrary(c.env.DB, String(item.LibraryId))
+     : null;
+   const itemLibraryFolderId = String(itemLibrary?.FolderId || "");
+   if (!itemLibrary || !(itemLibraryFolderId.startsWith("stoat://") || itemLibraryFolderId.startsWith("stoat_"))) {
+     return c.json({ error: "O item informado não pertence a uma biblioteca Stoat." }, 409);
    }
 
    const duration = Number(body.durationSeconds ?? body.DurationSeconds ?? totalDuration);
@@ -5189,9 +5215,12 @@ const isStoatBridgeAuthorized = (c: any): boolean => {
    const query = String(c.req.query("q") || "").trim();
    const limitRaw = Number(c.req.query("limit") || 100);
    const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(500, Math.floor(limitRaw))) : 100;
+   // A bridge só pode associar mídia a itens de bibliotecas Stoat.
+   // Evita anexar segmentos Stoat a um item que ainda pertence ao Google Drive.
+   const stoatLibraryFilter = "(l.FolderId LIKE 'stoat://%' OR substr(l.FolderId, 1, 6) = 'stoat_')";
    const result = query
-     ? await c.env.DB.prepare("SELECT Id, Uuid, Name, Type, LibraryId, ParentId FROM Items WHERE Type IN ('Movie', 'Episode') AND LOWER(Name) LIKE LOWER(?) ORDER BY Name LIMIT ?").bind(`%${query}%`, limit).all()
-     : await c.env.DB.prepare("SELECT Id, Uuid, Name, Type, LibraryId, ParentId FROM Items WHERE Type IN ('Movie', 'Episode') ORDER BY Name LIMIT ?").bind(limit).all();
+     ? await c.env.DB.prepare(`SELECT i.Id, i.Uuid, i.Name, i.Type, i.LibraryId, i.ParentId FROM Items i INNER JOIN Libraries l ON l.Id = i.LibraryId WHERE i.Type IN ('Movie', 'Episode') AND ${stoatLibraryFilter} AND LOWER(i.Name) LIKE LOWER(?) ORDER BY i.Name LIMIT ?`).bind(`%${query}%`, limit).all()
+     : await c.env.DB.prepare(`SELECT i.Id, i.Uuid, i.Name, i.Type, i.LibraryId, i.ParentId FROM Items i INNER JOIN Libraries l ON l.Id = i.LibraryId WHERE i.Type IN ('Movie', 'Episode') AND ${stoatLibraryFilter} ORDER BY i.Name LIMIT ?`).bind(limit).all();
    return c.json({ Items: result.results || [], TotalRecordCount: (result.results || []).length });
  });
 
@@ -5219,20 +5248,87 @@ const streamHandler = async (c: any) => {
     }
     if (!item) return c.text("Item not found", 404);
 
+    // Segmentos Stoat são entregues pelo Worker para padronizar MIME,
+    // autenticação e suporte a Range em todos os clientes Jellyfin.
+    const segmentMatch = path.match(/\/segments\/(\d+)\.ts$/i);
+    if (segmentMatch && Number(item.StoatPartCount || 0) > 0) {
+      const partNo = Number(segmentMatch[1]);
+      if (!Number.isSafeInteger(partNo) || partNo < 0) return c.text("Segmento inválido", 400);
+      const part = await c.env.DB.prepare(
+        "SELECT AttachmentId, Filename FROM StoatParts WHERE ItemId = ? AND PartNo = ?"
+      ).bind(item.Id, partNo).first() as any;
+      if (!part?.AttachmentId) return c.text("Segmento não encontrado", 404);
+      const upstreamUrl = getStoatAttachmentUrl(String(part.AttachmentId));
+      const upstreamHeaders = new Headers();
+      const rangeHeader = c.req.header("Range");
+      if (rangeHeader) upstreamHeaders.set("Range", rangeHeader);
+      const upstream = await fetch(upstreamUrl, {
+        method: c.req.method === "HEAD" ? "HEAD" : "GET",
+        headers: upstreamHeaders,
+      });
+      if (!upstream.ok && upstream.status !== 206) {
+        console.error("[stoat] segmento CDN respondeu", upstream.status, partNo);
+        return c.text("Segmento indisponível", upstream.status === 404 ? 404 : 502);
+      }
+      const segmentHeaders = new Headers({
+        "Content-Type": "video/mp2t",
+        "Accept-Ranges": "bytes",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+        "Access-Control-Allow-Headers": "Authorization, Range, Content-Type, X-Emby-Token, X-MediaBrowser-Token",
+        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
+        "Cache-Control": "private, max-age=3600",
+      });
+      for (const name of ["Content-Length", "Content-Range"]) {
+        const value = upstream.headers.get(name);
+        if (value) segmentHeaders.set(name, value);
+      }
+      return new Response(c.req.method === "HEAD" ? null : upstream.body, {
+        status: upstream.status,
+        headers: segmentHeaders,
+      });
+    }
+
     // Se o vídeo foi publicado no Stoat, o Worker entrega a playlist HLS;
-    // os segmentos são carregados diretamente do CDN do Stoat pelo player.
+    // cada segmento usa a rota autenticada acima, sem redirecionamento externo.
     if (Number(item.StoatPartCount || 0) > 0) {
       const { results: parts } = await c.env.DB.prepare(
         "SELECT AttachmentId AS attachmentId, Duration AS duration FROM StoatParts WHERE ItemId = ? ORDER BY PartNo ASC"
       ).bind(item.Id).all();
-      let playlist: string;
-      try { playlist = buildStoatPlaylist(parts || []); } catch (e: any) { return c.text(e.message || "Manifesto Stoat inválido", 500); }
+      const authToken = extractAuth(c.req.raw).token || "";
       const headers = new Headers({
         "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
         "Cache-Control": "private, no-store",
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Headers": "Authorization, Range, Content-Type",
       });
+
+      // Jellyfin Web espera que master.m3u8 seja um manifesto mestre
+      // (#EXT-X-STREAM-INF) e que main.m3u8 contenha os segmentos TS.
+      if (/\/master\.m3u8$/i.test(path)) {
+        const playlistItemId = item.Uuid || toValidUuid(item.Id);
+        const params = new URLSearchParams();
+        params.set("mediaSourceId", mediaSourceId || playlistItemId);
+        if (authToken) params.set("api_key", authToken);
+        const mediaPlaylistUrl = `/Videos/${encodeURIComponent(playlistItemId)}/main.m3u8?${params.toString()}`;
+        const bitrate = Math.max(1000000, Number(parseMediaInfo(item).Bitrate) || 5000000);
+        const masterPlaylist = [
+          "#EXTM3U",
+          "#EXT-X-VERSION:3",
+          `#EXT-X-STREAM-INF:BANDWIDTH=${bitrate},AVERAGE-BANDWIDTH=${bitrate}`,
+          mediaPlaylistUrl,
+          "",
+        ].join("\n");
+        if (c.req.method === "HEAD") return new Response(null, { status: 200, headers });
+        return new Response(masterPlaylist, { status: 200, headers });
+      }
+
+      let playlist: string;
+      try {
+        playlist = buildStoatPlaylist(parts || [], "segments", authToken);
+      } catch (e: any) {
+        return c.text(e.message || "Manifesto Stoat inválido", 500);
+      }
       if (c.req.method === "HEAD") return new Response(null, { status: 200, headers });
       return new Response(playlist, { status: 200, headers });
     }
